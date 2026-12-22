@@ -1,0 +1,161 @@
+# Tools CTFX knows about. Users change settings in tools.yaml, not here.
+#
+# action      strongest kind of action in normal use; see permissions.yaml
+# via         how CTFX can work with it: cli, python, rest, websocket, extension, gui
+# bin         program names, in order of preference
+# paths       places to look when it is not on PATH (~ and * are allowed)
+# python      distribution names and the module each one provides, in order of preference
+# probe       arguments that make it report its version and exit. `false` means that it
+#             must not be started for a check; its version then comes from the package.
+#             Every probe here was seen to work without network access, or, if the tool
+#             was not available, is marked `untested: true`.
+# pattern     where the version is in the output; without a match the check fails
+# any_exit    it exits with an error code even when it works
+# plain       the output has no version, so exit code 0 is enough
+# identity    text that must appear, for names shared by unrelated programs
+# limitation  why it is only partially supported
+# apt / pipx / gem / url / note   installation advice
+
+# --- Web ---
+nmap: {name: Nmap, categories: [web, network], action: active_scan, via: [cli], bin: [nmap], does: [port scan, service detection, scripts], privileges: "root for SYN, UDP and OS scans", apt: nmap}
+whatweb: {name: WhatWeb, categories: [web], action: external_network, via: [cli], bin: [whatweb], does: [technology detection], apt: whatweb}
+burp: {name: Burp Suite, categories: [web], action: external_network, via: [extension, rest, gui], bin: [burpsuite], probe: false, does: [proxy, request replay], requires: [java], apt: burpsuite, note: "The REST API is a Professional feature; Community needs the extension or import/export"}
+zap: {name: OWASP ZAP, categories: [web], action: active_scan, via: [rest, cli, gui], bin: [zaproxy, zap.sh], probe: false, does: [proxy, spider, active scan], requires: [java], apt: zaproxy}
+caido: {name: Caido, categories: [web], action: external_network, via: [rest, extension, gui], bin: [caido, caido-cli], probe: false, does: [proxy, request replay], apt: caido}
+mitmproxy: {name: mitmproxy, categories: [web, network], action: external_network, via: [cli, extension], bin: [mitmdump, mitmproxy], pattern: 'Mitmproxy: (\d[\d.]*)', does: [proxy, traffic recording], apt: mitmproxy}
+ffuf: {name: ffuf, categories: [web], action: active_scan, via: [cli], bin: [ffuf], probe: [-V], does: [content discovery, parameter fuzzing], apt: ffuf}
+gobuster: {name: Gobuster, categories: [web], action: active_scan, via: [cli], bin: [gobuster], does: [content discovery, DNS brute force], min: "3.0", apt: gobuster}
+feroxbuster: {name: Feroxbuster, categories: [web], action: active_scan, via: [cli], bin: [feroxbuster], does: [recursive content discovery], apt: feroxbuster}
+dirsearch: {name: Dirsearch, categories: [web], action: active_scan, via: [cli], bin: [dirsearch], does: [content discovery], apt: dirsearch}
+sqlmap: {name: SQLmap, categories: [web], action: exploitation, via: [cli, rest], bin: [sqlmap], does: [SQL injection], apt: sqlmap}
+nikto: {name: Nikto, categories: [web], action: active_scan, via: [cli], bin: [nikto], probe: [-Version], does: [web server scan], apt: nikto}
+wpscan: {name: WPScan, categories: [web], action: active_scan, via: [cli], bin: [wpscan], does: [WordPress scan], apt: wpscan}
+wafw00f: {name: Wafw00f, categories: [web], action: active_scan, via: [cli], bin: [wafw00f], pattern: 'v(\d[\d.]*)', does: [WAF detection], apt: wafw00f}
+testssl: {name: testssl.sh, categories: [web, crypto], action: active_scan, via: [cli], bin: [testssl, testssl.sh], untested: true, does: [TLS audit], apt: testssl.sh}
+nuclei: {name: Nuclei, categories: [web], action: active_scan, via: [cli], bin: [nuclei], probe: [-version], does: [template scan], min: "3.0", apt: nuclei}
+httpx: {name: httpx (ProjectDiscovery), categories: [web], action: active_scan, via: [cli], bin: [httpx-toolkit, httpx], probe: [-version], identity: "Current Version: v", does: [HTTP probing], apt: httpx-toolkit, note: "/usr/bin/httpx on Kali is an unrelated Python program"}
+katana: {name: Katana, categories: [web], action: active_scan, via: [cli], bin: [katana], probe: [-version], untested: true, does: [crawling], apt: katana}
+arjun: {name: Arjun, categories: [web], action: active_scan, via: [cli], bin: [arjun], probe: [--help], plain: true, untested: true, does: [parameter discovery], apt: arjun}
+dalfox: {name: Dalfox, categories: [web], action: exploitation, via: [cli], bin: [dalfox], probe: [version], untested: true, does: [XSS testing], apt: dalfox}
+xsstrike: {name: XSStrike, categories: [web], action: exploitation, via: [cli], bin: [xsstrike], probe: [--help], plain: true, untested: true, does: [XSS testing], apt: xsstrike}
+playwright: {name: Playwright, categories: [web], action: external_network, via: [python], python: [{dist: playwright, module: playwright}], does: [browser automation, screenshots], apt: python3-playwright}
+selenium: {name: Selenium, categories: [web], action: external_network, via: [python], python: [{dist: selenium, module: selenium}], does: [browser automation], apt: python3-selenium}
+
+# --- Network ---
+wireshark: {name: Wireshark, categories: [network], action: local_analysis, via: [gui, extension], bin: [wireshark], does: [interactive packet analysis], privileges: "membership of the wireshark group for live capture", apt: wireshark}
+tshark: {name: TShark, categories: [network, forensics], action: local_analysis, via: [cli], bin: [tshark], does: [protocol statistics, field extraction, stream export], min: "3.0", apt: tshark}
+tcpdump: {name: tcpdump, categories: [network], action: privileged, via: [cli], bin: [tcpdump], does: [packet capture, capture filtering], privileges: "root for live capture", apt: tcpdump}
+dumpcap: {name: dumpcap, categories: [network], action: privileged, via: [cli], bin: [dumpcap], does: [packet capture], privileges: "membership of the wireshark group", apt: wireshark-common}
+capinfos: {name: capinfos, categories: [network], action: local_analysis, via: [cli], bin: [capinfos], does: [capture summary], apt: wireshark-common}
+editcap: {name: editcap, categories: [network], action: local_analysis, via: [cli], bin: [editcap], does: [capture editing], apt: wireshark-common}
+mergecap: {name: mergecap, categories: [network], action: local_analysis, via: [cli], bin: [mergecap], does: [capture merging], apt: wireshark-common}
+zeek: {name: Zeek, categories: [network], action: local_analysis, via: [cli], bin: [zeek], paths: [/opt/zeek/bin/zeek], untested: true, does: [protocol logs], apt: zeek}
+suricata: {name: Suricata, categories: [network], action: local_analysis, via: [cli], bin: [suricata], probe: [-V], untested: true, does: [signature detection], privileges: "root for live capture", apt: suricata}
+snort: {name: Snort, categories: [network], action: local_analysis, via: [cli], bin: [snort], probe: [-V], does: [signature detection], privileges: "root for live capture", apt: snort}
+arkime: {name: Arkime, categories: [network], action: local_analysis, via: [rest], bin: [arkime-capture], paths: [/opt/arkime/bin/capture], probe: false, does: [capture indexing and search], limitation: "needs its own server and search database", apt: arkime}
+networkminer: {name: NetworkMiner, categories: [network], action: local_analysis, via: [gui], bin: [networkminer], paths: [/opt/NetworkMiner*/NetworkMiner.exe, ~/NetworkMiner*/NetworkMiner.exe], probe: false, does: [file carving from captures], requires: [mono], limitation: "graphical only", url: "https://www.netresec.com/?page=NetworkMiner"}
+scapy: {name: Scapy, categories: [network], action: local_analysis, via: [python], python: [{dist: scapy, module: scapy}], does: [packet parsing and crafting], privileges: "root to send packets", apt: python3-scapy}
+netcat: {name: Netcat, categories: [network, pwn], action: external_network, via: [cli], bin: [ncat, nc], probe: false, does: [TCP and UDP connections], apt: ncat}
+socat: {name: Socat, categories: [network, pwn], action: external_network, via: [cli], bin: [socat], probe: [-V], does: [relays], apt: socat}
+aircrack-ng: {name: Aircrack-ng, categories: [network], action: local_analysis, via: [cli], bin: [aircrack-ng], probe: [--help], does: [WPA and WEP key recovery], apt: aircrack-ng}
+
+# --- Cryptography ---
+cyberchef: {name: CyberChef, categories: [crypto], action: local_analysis, via: [gui], bin: [cyberchef], paths: [/usr/share/cyberchef/*.html], probe: false, does: [encoding, decoding], limitation: "browser application; use it by hand", apt: cyberchef}
+john: {name: John the Ripper, categories: [crypto], action: local_analysis, via: [cli], bin: [john], probe: [--list=build-info], does: [password cracking], apt: john}
+hashcat: {name: Hashcat, categories: [crypto], action: local_analysis, via: [cli], bin: [hashcat], does: [password cracking], apt: hashcat}
+hash-identifier: {name: Hash-Identifier, categories: [crypto], action: local_analysis, via: [cli], bin: [hash-identifier], any_exit: true, pattern: 'v(\d[\d.]*)', does: [hash identification], limitation: "interactive only; hashid does the same job", apt: hash-identifier}
+hashid: {name: hashID, categories: [crypto], action: local_analysis, via: [cli], bin: [hashid], does: [hash identification], apt: hashid}
+rsactftool: {name: RsaCtfTool, categories: [crypto], action: local_analysis, via: [cli], bin: [RsaCtfTool, rsactftool, RsaCtfTool.py], paths: [~/RsaCtfTool/RsaCtfTool.py, /opt/RsaCtfTool/RsaCtfTool.py], probe: false, does: [RSA attacks], url: "https://github.com/RsaCtfTool/RsaCtfTool"}
+pycryptodome: {name: PyCryptodome, categories: [crypto], action: local_analysis, via: [python], python: [{dist: pycryptodome, module: Crypto}, {dist: pycryptodomex, module: Cryptodome}], does: [ciphers, number theory], apt: python3-pycryptodome, note: "Kali's package provides the module as Cryptodome; scripts written for Crypto need pycryptodome from PyPI"}
+sympy: {name: SymPy, categories: [crypto], action: local_analysis, via: [python], python: [{dist: sympy, module: sympy}], does: [algebra, factoring], apt: python3-sympy}
+openssl: {name: OpenSSL, categories: [crypto], action: local_analysis, via: [cli], bin: [openssl], probe: [version], does: [keys, certificates, ciphers], apt: openssl}
+ciphey: {name: Ciphey, categories: [crypto], action: local_analysis, via: [cli], bin: [ciphey], probe: false, does: [automatic decoding], pipx: ciphey, note: "No longer maintained; it may not install on current Python versions"}
+featherduster: {name: FeatherDuster, categories: [crypto], action: local_analysis, via: [cli], bin: [featherduster], probe: false, does: [cipher analysis], limitation: "interactive only", url: "https://github.com/nccgroup/featherduster", note: "Written for Python 2 and no longer maintained"}
+
+# --- Forensics ---
+autopsy: {name: Autopsy, categories: [forensics], action: local_analysis, via: [gui], bin: [autopsy], probe: false, does: [disk investigation], limitation: "graphical only; sleuthkit covers automated work", apt: autopsy}
+sleuthkit: {name: The Sleuth Kit, categories: [forensics], action: local_analysis, via: [cli], bin: [mmls], also: [fls, icat, fsstat], probe: [-V], does: [partitions, file listing, deleted files], apt: sleuthkit}
+volatility3: {name: Volatility 3, categories: [forensics], action: local_analysis, via: [cli], bin: [vol, volatility3, vol3, vol.py], probe: [-h], pattern: 'Volatility 3 Framework (\d[\d.]*)', does: [memory analysis], min: "2.0", pipx: volatility3, note: "Downloads symbol tables from the internet when it first sees a Windows image"}
+yara: {name: YARA, categories: [forensics], action: local_analysis, via: [cli], bin: [yara], does: [pattern matching], apt: yara}
+exiftool: {name: ExifTool, categories: [forensics, steganography, osint], action: local_analysis, via: [cli], bin: [exiftool], probe: [-ver], does: [metadata], apt: libimage-exiftool-perl}
+binwalk: {name: Binwalk, categories: [forensics, steganography], action: local_analysis, via: [cli], bin: [binwalk], probe: [--help], pattern: 'v?(\d+\.\d+[\d.]*)', does: [embedded files, extraction], apt: binwalk}
+foremost: {name: Foremost, categories: [forensics], action: local_analysis, via: [cli], bin: [foremost], probe: [-V], does: [file carving], apt: foremost}
+scalpel: {name: Scalpel, categories: [forensics], action: local_analysis, via: [cli], bin: [scalpel], probe: [-V], any_exit: true, does: [file carving], apt: scalpel}
+bulk-extractor: {name: Bulk Extractor, categories: [forensics], action: local_analysis, via: [cli], bin: [bulk_extractor], probe: [-V], does: [feature extraction], apt: bulk-extractor}
+photorec: {name: PhotoRec, categories: [forensics], action: local_analysis, via: [cli], bin: [photorec], probe: [/version], does: [file carving], apt: photorec}
+testdisk: {name: TestDisk, categories: [forensics], action: destructive, via: [cli], bin: [testdisk], probe: [/version], does: [partition recovery], limitation: "interactive only", apt: testdisk}
+pdfid: {name: pdfid, categories: [forensics], action: local_analysis, via: [cli], bin: [pdfid, pdfid.py], pattern: 'pdfid(?:\.py)? (\d[\d.]*)', does: [PDF triage], apt: pdfid}
+pdf-parser: {name: pdf-parser, categories: [forensics], action: local_analysis, via: [cli], bin: [pdf-parser, pdf-parser.py], pattern: 'pdf-parser(?:\.py)? (?:V)?(\d[\d.]*)', does: [PDF object extraction], apt: pdf-parser}
+oletools: {name: oletools, categories: [forensics], action: local_analysis, via: [cli], bin: [olevba], also: [oleid, rtfobj], probe: [--help], plain: true, untested: true, does: [Office macros], apt: oletools}
+strings: {name: strings, categories: [forensics, reverse], action: local_analysis, via: [cli], bin: [strings], does: [text extraction], apt: binutils}
+file: {name: file, categories: [forensics, misc], action: local_analysis, via: [cli], bin: [file], does: [file identification], apt: file}
+xxd: {name: xxd, categories: [forensics, misc], action: local_analysis, via: [cli], bin: [xxd], pattern: 'xxd (\d{4}-\d\d-\d\d)', does: [hex dump], apt: xxd}
+
+# --- Steganography ---
+steghide: {name: Steghide, categories: [steganography], action: local_analysis, via: [cli], bin: [steghide], does: [JPEG, BMP and WAV extraction], apt: steghide}
+stegseek: {name: Stegseek, categories: [steganography], action: local_analysis, via: [cli], bin: [stegseek], does: [steghide password cracking], apt: stegseek}
+zsteg: {name: zsteg, categories: [steganography], action: local_analysis, via: [cli], bin: [zsteg], probe: [--help], plain: true, does: [PNG and BMP bit planes], gem: zsteg}
+stegsolve: {name: StegSolve, categories: [steganography], action: local_analysis, via: [gui], bin: [stegsolve], paths: [/opt/stegsolve*/*.jar, ~/stegsolve.jar, ~/Stegsolve.jar], probe: false, does: [bit plane viewing], requires: [java], limitation: "graphical only", url: "https://github.com/eugenekolo/sec-tools/tree/master/stego/stegsolve/stegsolve"}
+sonic-visualiser: {name: Sonic Visualiser, categories: [steganography], action: local_analysis, via: [gui], bin: [sonic-visualiser], probe: false, does: [spectrograms], limitation: "graphical only", apt: sonic-visualiser}
+audacity: {name: Audacity, categories: [steganography], action: local_analysis, via: [gui], bin: [audacity], probe: false, does: [audio editing, spectrograms], limitation: "graphical only", apt: audacity}
+openstego: {name: OpenStego, categories: [steganography], action: local_analysis, via: [cli, gui], bin: [openstego], probe: false, does: [data hiding and extraction], requires: [java], url: "https://github.com/syvaidya/openstego/releases"}
+
+# --- OSINT ---
+theharvester: {name: theHarvester, categories: [osint], action: external_network, via: [cli], bin: [theHarvester], probe: [-h], pattern: 'theHarvester (\d[\d.]*)', does: [email and host search], apt: theharvester}
+amass: {name: Amass, categories: [osint], action: external_network, via: [cli], bin: [amass], probe: [-version], does: [subdomain mapping], apt: amass}
+subfinder: {name: Subfinder, categories: [osint], action: external_network, via: [cli], bin: [subfinder], probe: [-version], does: [passive subdomain search], apt: subfinder}
+assetfinder: {name: Assetfinder, categories: [osint], action: external_network, via: [cli], bin: [assetfinder], probe: false, does: [subdomain search], apt: assetfinder}
+dnsx: {name: DNSx, categories: [osint], action: external_network, via: [cli], bin: [dnsx], probe: [-version], untested: true, does: [DNS queries], apt: dnsx}
+sherlock: {name: Sherlock, categories: [osint], action: external_network, via: [cli], bin: [sherlock], probe: false, does: [username search], apt: sherlock}
+maigret: {name: Maigret, categories: [osint], action: external_network, via: [cli], bin: [maigret], untested: true, does: [username search], pipx: maigret}
+spiderfoot: {name: SpiderFoot, categories: [osint], action: external_network, via: [cli, rest, gui], bin: [spiderfoot], does: [automated OSINT], apt: spiderfoot}
+shodan: {name: Shodan, categories: [osint], action: external_network, via: [cli, rest], bin: [shodan], probe: [version], does: [host search], secret: SHODAN_API_KEY, apt: python3-shodan}
+recon-ng: {name: Recon-ng, categories: [osint], action: external_network, via: [cli], bin: [recon-ng], does: [reconnaissance modules], apt: recon-ng}
+maltego: {name: Maltego CE, categories: [osint], action: external_network, via: [gui], bin: [maltego], probe: false, does: [link analysis], requires: [java], limitation: "graphical only, and needs an account", apt: maltego}
+whois: {name: WHOIS, categories: [osint], action: external_network, via: [cli], bin: [whois], does: [registration data], apt: whois}
+dig: {name: dig, categories: [osint, network], action: external_network, via: [cli], bin: [dig], probe: [-v], does: [DNS queries], apt: bind9-dnsutils}
+nslookup: {name: nslookup, categories: [osint, network], action: external_network, via: [cli], bin: [nslookup], probe: [-version], does: [DNS queries], apt: bind9-dnsutils}
+
+# --- Reverse engineering ---
+ghidra: {name: Ghidra, categories: [reverse, pwn], action: local_analysis, via: [cli, extension, gui], bin: [analyzeHeadless], paths: [/usr/share/ghidra/support/analyzeHeadless, /opt/ghidra*/support/analyzeHeadless, ~/ghidra*/support/analyzeHeadless], probe: false, version_file: {path: ../Ghidra/application.properties, pattern: 'application\.version=(\S+)'}, does: [decompilation, headless analysis], requires: [java], apt: ghidra}
+radare2: {name: radare2, categories: [reverse, pwn], action: local_analysis, via: [cli], bin: [radare2, r2], probe: [-v], does: [disassembly, scripting], apt: radare2}
+rizin: {name: Rizin, categories: [reverse, pwn], action: local_analysis, via: [cli], bin: [rizin], probe: [-v], does: [disassembly, scripting], apt: rizin}
+cutter: {name: Cutter, categories: [reverse], action: local_analysis, via: [gui, extension], bin: [cutter], probe: false, does: [disassembly, decompilation], limitation: "graphical; rizin covers automated work", apt: rizin-cutter}
+gdb: {name: GDB, categories: [reverse, pwn], action: intrusive, via: [cli], bin: [gdb], pattern: 'GNU gdb \(.*\) (\d[\d.]*)', does: [debugging], apt: gdb}
+pwndbg: {name: pwndbg, categories: [reverse, pwn], action: intrusive, via: [cli], bin: [pwndbg], paths: [/usr/share/pwndbg/gdbinit.py, ~/pwndbg/gdbinit.py], probe: false, does: [exploit debugging], requires: [gdb], url: "https://github.com/pwndbg/pwndbg/releases"}
+gef: {name: GEF, categories: [reverse, pwn], action: intrusive, via: [cli], bin: [gef], paths: [/usr/share/gef/gef.py, ~/.gef.py, ~/.gef-*.py], probe: false, does: [exploit debugging], requires: [gdb], apt: gef}
+ida-free: {name: IDA Free, categories: [reverse], action: local_analysis, via: [gui], bin: [ida, ida64], paths: [/opt/idafree*/ida*, ~/idafree*/ida, ~/ida-free*/ida], probe: false, does: [disassembly, decompilation], limitation: "graphical only; the free edition has no scripting", url: "https://hex-rays.com/ida-free"}
+binary-ninja: {name: Binary Ninja, categories: [reverse], action: local_analysis, via: [gui, python], bin: [binaryninja], paths: [/opt/binaryninja/binaryninja, ~/binaryninja/binaryninja], probe: false, does: [disassembly, decompilation], limitation: "automation needs a commercial licence", url: "https://binary.ninja"}
+angr: {name: angr, categories: [reverse, pwn], action: local_analysis, via: [python], python: [{dist: angr, module: angr}], does: [symbolic execution], pipx: angr, note: "Set tools.angr.path in tools.yaml to the python of its virtual environment if CTFX does not find it"}
+frida: {name: Frida, categories: [reverse, mobile], action: intrusive, via: [cli, python], bin: [frida], also: [frida-ps, frida-trace], untested: true, does: [runtime instrumentation], pipx: frida-tools}
+readelf: {name: readelf, categories: [reverse, pwn], action: local_analysis, via: [cli], bin: [readelf], does: [ELF inspection], apt: binutils}
+objdump: {name: objdump, categories: [reverse, pwn], action: local_analysis, via: [cli], bin: [objdump], does: [disassembly], apt: binutils}
+ltrace: {name: ltrace, categories: [reverse], action: intrusive, via: [cli], bin: [ltrace], does: [library call tracing], apt: ltrace}
+strace: {name: strace, categories: [reverse], action: intrusive, via: [cli], bin: [strace], does: [system call tracing], apt: strace}
+jadx: {name: JADX, categories: [mobile, reverse], action: local_analysis, via: [cli, gui], bin: [jadx], does: [Java decompilation], requires: [java], apt: jadx}
+apktool: {name: APKTool, categories: [mobile, reverse], action: local_analysis, via: [cli], bin: [apktool], does: [APK decoding], requires: [java], apt: apktool}
+
+# --- Binary exploitation ---
+pwntools: {name: pwntools, categories: [pwn], action: exploitation, via: [python], python: [{dist: pwntools, module: pwn}], does: [exploit scripting], apt: python3-pwntools}
+ropgadget: {name: ROPgadget, categories: [pwn], action: local_analysis, via: [cli], bin: [ROPgadget], does: [gadget search], apt: python3-ropgadget}
+ropper: {name: ropper, categories: [pwn], action: local_analysis, via: [cli], bin: [ropper], does: [gadget search], apt: ropper}
+checksec: {name: checksec, categories: [pwn, reverse], action: local_analysis, via: [cli], bin: [checksec], probe: [--help], plain: true, does: [binary protections], apt: checksec, note: "Two programs have this name, checksec.sh and the pwntools one; their options differ"}
+one_gadget: {name: one_gadget, categories: [pwn], action: local_analysis, via: [cli], bin: [one_gadget], does: [libc one-shot gadgets], gem: one_gadget}
+seccomp-tools: {name: seccomp-tools, categories: [pwn], action: intrusive, via: [cli], bin: [seccomp-tools], untested: true, does: [seccomp filter dump], gem: seccomp-tools}
+patchelf: {name: patchelf, categories: [pwn], action: local_analysis, via: [cli], bin: [patchelf], does: [interpreter and library paths], apt: patchelf}
+qemu: {name: QEMU, categories: [pwn, reverse], action: intrusive, via: [cli], bin: [qemu-x86_64, qemu-x86_64-static, qemu-system-x86_64], does: [emulation], apt: qemu-user}
+
+# --- Mobile ---
+mobsf: {name: MobSF, categories: [mobile], action: local_analysis, via: [rest, gui], bin: [mobsf], probe: false, does: [mobile app analysis], url: "https://mobsf.github.io/docs/", note: "Usually run as a container; CTFX will connect to it through its API"}
+objection: {name: Objection, categories: [mobile], action: intrusive, via: [cli], bin: [objection], probe: [version], untested: true, does: [runtime exploration], pipx: objection}
+adb: {name: Android Debug Bridge, categories: [mobile], action: intrusive, via: [cli], bin: [adb], untested: true, does: [device access], apt: adb}
+
+# --- Containers and cloud ---
+docker: {name: Docker, categories: [cloud], action: intrusive, via: [cli, rest], bin: [docker], probe: [version, --format, "{{.Server.Version}}"], does: [containers], privileges: "root or membership of the docker group", apt: docker.io}
+podman: {name: Podman, categories: [cloud], action: intrusive, via: [cli, rest], bin: [podman], untested: true, does: [containers], apt: podman}
+trivy: {name: Trivy, categories: [cloud], action: external_network, via: [cli], bin: [trivy], untested: true, does: [vulnerability and configuration scan], apt: trivy}
+grype: {name: Grype, categories: [cloud], action: external_network, via: [cli], bin: [grype], untested: true, does: [vulnerability scan], apt: grype}
+syft: {name: Syft, categories: [cloud], action: local_analysis, via: [cli], bin: [syft], untested: true, does: [software inventory], apt: syft}
+checkov: {name: Checkov, categories: [cloud], action: local_analysis, via: [cli], bin: [checkov], untested: true, does: [infrastructure code scan], pipx: checkov}
+kube-bench: {name: kube-bench, categories: [cloud], action: privileged, via: [cli], bin: [kube-bench], probe: [version], untested: true, does: [Kubernetes benchmark], url: "https://github.com/aquasecurity/kube-bench/releases"}
+scoutsuite: {name: ScoutSuite, categories: [cloud], action: external_network, via: [cli], bin: [scout], untested: true, does: [cloud account audit], pipx: scoutsuite, note: "Needs credentials for the cloud account"}

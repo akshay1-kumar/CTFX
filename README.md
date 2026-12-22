@@ -2,9 +2,9 @@
 
 CTF analysis and automation framework for Kali Linux. AI assistance is optional and off by default.
 
-**Status: 5.0.0.dev2, Phase 2 of 14.** CTFX takes in a challenge, identifies every file and
-suggests a category. **It does not run security tools or solve anything yet.** Recommended tools
-are suggestions; CTFX does not check whether they are installed until Phase 3.
+**Status: 5.0.0.dev3, Phase 3 of 14.** CTFX takes in a challenge, identifies every file, suggests
+a category and tells you which security tools you have. **It does not run those tools on a
+challenge or solve anything yet**; that starts with the adapters in Phase 4.
 
 ## Install
 
@@ -27,6 +27,8 @@ python3 -m venv .venv
 | `ctfx analyze --file FILE` | Identify a file or archive |
 | `ctfx analyze --dir DIRECTORY` | Identify everything in a directory |
 | `ctfx analyze --url URL [--fetch]` | Classify a URL; `--fetch` sends one GET request to it |
+| `ctfx tools [--category NAME] [--missing] [--quick]` | List security tools and check them |
+| `ctfx tools show ID` | Check one tool and show its details |
 | `ctfx doctor [--json]` | Check CTFX's own setup; exits 1 if something is broken |
 | `ctfx config show [NAME]` | Print the effective configuration |
 | `ctfx config validate` | Check the configuration |
@@ -63,6 +65,36 @@ Each observation adds weight to a category, and the output lists the observation
 weights are hand-set, so a score ranks the categories; it is **not** a measured probability.
 Below 0.3 the result is `misc` with score 0, meaning "not enough evidence". A single picture or an
 ordinary binary honestly scores around 0.5. Adding the challenge description helps most.
+
+## Security tools
+
+`ctfx tools` looks for every tool in `ctfx/tool_manager/catalog.yaml` and starts each one only to
+ask for its version.
+
+| Status | Meaning |
+|---|---|
+| `AVAILABLE` | Found, and it works. "Not started to check it" means only the files were found |
+| `MISSING` | Not found, or a different program has the name |
+| `INSTALLED_BUT_UNAVAILABLE` | Found, but the check failed or something it needs is absent |
+| `PARTIALLY_SUPPORTED` | Usable by hand only, for example because it is graphical |
+| `CONFIGURATION_REQUIRED` | Needs a secret, or is disabled in `tools.yaml` |
+| `VERSION_INCOMPATIBLE` | Older than CTFX needs |
+
+- Checks run in an empty folder, with no input, no display and none of your API keys, and are
+  stopped after 30 seconds. Network access is removed where the system allows it (`unshare`).
+  Some tools still write their own caches in your home directory.
+- Graphical applications are never started; their version comes from the package database.
+- **CTFX never installs anything.** It shows the command for you to run.
+- `--quick` starts nothing at all.
+
+If a tool is somewhere unusual, name its path in `~/.config/ctfx/tools.yaml`. For a Python library
+give the `python` of its environment:
+
+```yaml
+tools:
+  angr:
+    path: ~/.local/opt/angr-venv/bin/python
+```
 
 ## Configuration
 
@@ -113,6 +145,7 @@ ctfx/
   database/        tables, engine and migrations, session store
   detection/       file signatures, metadata, archives, URLs, intake
   classification/  rules and scoring
+  tool_manager/    tool catalogue, discovery, health checks
   cli/             commands and doctor checks
 tests/
 ```
@@ -137,8 +170,8 @@ function to `MIGRATIONS`.
 |---|---|---|
 | 1 | Packaging, CLI, configuration, database | done |
 | 2 | Input handling and challenge detection | done |
-| 3 | Tool registry and discovery | next |
-| 4 | Security tool adapters | |
+| 3 | Tool registry and discovery | done |
+| 4 | Security tool adapters | next |
 | 5 | Core analysis categories | |
 | 6 | Application integration manager | |
 | 7 | Burp Suite connector and extension | |

@@ -14,6 +14,7 @@ from typing import Annotated, Any
 import typer
 import yaml
 from rich.panel import Panel
+from rich.progress import Progress
 from rich.table import Table
 from typer.core import TyperGroup
 
@@ -27,6 +28,7 @@ from ctfx.core.paths import AppPaths
 from ctfx.database import Database, SessionStore
 from ctfx.database.models import AnalysisSession, Evidence
 from ctfx.detection.intake import IntakeManager, Item
+from ctfx.tool_manager import ToolManager, ToolReport, ToolStatus
 
 log = logging.getLogger("ctfx.cli")
 
@@ -51,7 +53,9 @@ app = typer.Typer(
 )
 config_app = typer.Typer(help="Show, check and create configuration.", no_args_is_help=True)
 sessions_app = typer.Typer(help="List and inspect sessions.", invoke_without_command=True)
+tools_app = typer.Typer(help="Find security tools and check them.", invoke_without_command=True)
 app.add_typer(config_app, name="config")
+app.add_typer(tools_app, name="tools")
 app.add_typer(sessions_app, name="sessions")
 
 ConfigName = StrEnum("ConfigName", {name: name for name in CONFIG_FILES})
@@ -163,6 +167,9 @@ def analyze(
             result = manager.url(url or "", description, fetch)
     assert result.classification is not None  # noqa: S101 - always set on success
     classification = result.classification.as_dict()
+    tools = ToolManager(config)
+    missing = [t for t in classification["recommended_tools"] if not tools.installed(t)]
+    classification["missing_tools"] = missing
     if as_json:
         _print_json(
             {
@@ -223,11 +230,84 @@ def _print_classification(data: dict[str, Any]) -> None:
         also = (f"{name} {data['scores'][name]}" for name in data["secondary_categories"])
         grid.add_row("Also", ", ".join(also))
     if data["recommended_tools"]:
-        grid.add_row("Tools", ", ".join(data["recommended_tools"]))
+        missing = data.get("missing_tools", [])
+        names = (
+            f"[dim]{tool} (missing)[/]" if tool in missing else tool
+            for tool in data["recommended_tools"]
+        )
+        grid.add_row("Tools", ", ".join(names))
     for signal in data["evidence"][:8]:
         reason = f"{signal['category']} +{signal['weight']:.2f}  {signal['reason']}"
         grid.add_row("Because", safe(f"{reason}  ({signal['source'][:60]})"))
     out.print(Panel(grid, title="Classification", expand=False))
+
+
+_STATUS_STYLE = {
+    ToolStatus.AVAILABLE: "green",
+    ToolStatus.PARTIALLY_SUPPORTED: "cyan",
+    ToolStatus.MISSING: "dim",
+}
+
+
+@tools_app.callback()
+def tools(
+    ctx: typer.Context,
+    category: Annotated[str | None, typer.Option("--category", "-c", help="Only these.")] = None,
+    missing: Annotated[bool, typer.Option("--missing", help="Only tools not found.")] = False,
+    quick: Annotated[
+        bool, typer.Option("--quick", help="Only look for files; do not start any tool.")
+    ] = False,
+    as_json: JsonOption = False,
+) -> None:
+    """Without a subcommand: list the tools with their status.
+
+    Tools are started only to report their version, without network access where possible.
+    """
+    if ctx.invoked_subcommand is not None:
+        return
+    config = _load()
+    if category is not None and category not in config.categories.categories:
+        names = ", ".join(config.categories.categories)
+        raise typer.BadParameter(f"unknown category; choose from {names}")
+    manager = ToolManager(config)
+    selected = manager.select(category)
+    with Progress(console=err, transient=True) as progress:
+        task = progress.add_task("Checking tools", total=len(selected))
+        reports = manager.check_all(selected, not quick, lambda: progress.advance(task))
+    if missing:
+        reports = [r for r in reports if r.status is ToolStatus.MISSING]
+    if as_json:
+        _print_json([report.as_dict() for report in reports])
+        return
+    table = Table("Tool", "Status", "Version", "Permission", "Detail", title="Security tools")
+    for report in reports:
+        style = _STATUS_STYLE.get(report.status, "yellow")
+        detail = report.detail or ("; ".join(report.install) if not report.path else "")
+        table.add_row(
+            report.id, f"[{style}]{report.status}[/]", safe(report.version or "-"),
+            report.action, safe(detail),
+        )  # fmt: skip
+    out.print(table)
+    counts = {s: sum(r.status is s for r in reports) for s in ToolStatus}
+    out.print(", ".join(f"{count} {status}" for status, count in counts.items() if count))
+
+
+@tools_app.command("show")
+def tools_show(tool_id: str, as_json: JsonOption = False) -> None:
+    """Check one tool and show everything known about it."""
+    manager = ToolManager(_load())
+    report: ToolReport = manager.check(manager.get(tool_id))
+    data = report.as_dict()
+    if as_json:
+        _print_json(data)
+        return
+    grid = Table.grid(padding=(0, 2))
+    for key, value in data.items():
+        if key == "operational":
+            value = {True: "yes", False: "no", None: "not checked"}[value]
+        if value:
+            grid.add_row(key, safe(", ".join(value) if isinstance(value, list) else value))
+    out.print(Panel(grid, title=report.name, expand=False))
 
 
 @config_app.command("show")

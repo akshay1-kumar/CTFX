@@ -1,4 +1,4 @@
-"""Checks behind ``ctfx doctor``. They cover CTFX itself; security tools come in Phase 3."""
+"""Checks behind ``ctfx doctor``. They cover CTFX itself; `ctfx tools` checks the security tools."""
 
 from __future__ import annotations
 
@@ -10,10 +10,11 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
-from ctfx.config import load_config
+from ctfx.config import AppConfig, load_config
 from ctfx.core.errors import CtfxError
 from ctfx.core.paths import AppPaths, ensure_private_dir
 from ctfx.database import SCHEMA_VERSION, Database
+from ctfx.tool_manager import ToolManager
 
 MIN_FREE_GB = 2
 
@@ -48,6 +49,7 @@ def run_checks(paths: AppPaths) -> list[Check]:
         _database(config.database),
         _disk(config.workspace),
         _libmagic(),
+        _tools(config),
     ]
 
 
@@ -55,6 +57,16 @@ def _python() -> Check:
     version = ".".join(map(str, sys.version_info[:3]))
     status = Status.OK if sys.version_info >= (3, 11) else Status.FAIL
     return Check("Python", status, version)
+
+
+def _tools(config: AppConfig) -> Check:
+    try:
+        manager = ToolManager(config)
+    except CtfxError as exc:
+        return Check("Security tools", Status.FAIL, str(exc))
+    found = sum(manager.installed(tool_id) for tool_id in manager.catalog)
+    detail = f"{found} of {len(manager.catalog)} found; `ctfx tools` checks them"
+    return Check("Security tools", Status.OK, detail)
 
 
 def _libmagic() -> Check:

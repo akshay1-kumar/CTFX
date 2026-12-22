@@ -11,7 +11,7 @@ from ctfx.classification.engine import Signal
 
 _IMAGE = ("exiftool", "binwalk", "zsteg", "steghide")
 _ELF = ("checksec", "ghidra", "radare2", "strings")
-_DISK = ("mmls", "fls", "autopsy", "binwalk")
+_DISK = ("sleuthkit", "autopsy", "binwalk")
 _MEMORY = ("volatility3", "strings", "yara")
 
 # Variants of one thing are one piece of evidence, however many are present.
