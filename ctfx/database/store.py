@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import secrets
+from collections.abc import Iterable
 from datetime import UTC, datetime
-from typing import Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -16,9 +18,15 @@ from ctfx.database.models import (
     AnalysisSession,
     AuditEvent,
     AutomationMode,
+    ClassificationRecord,
+    Evidence,
     SessionStatus,
     TargetKind,
 )
+
+if TYPE_CHECKING:
+    from ctfx.classification import Classification
+    from ctfx.detection.intake import Item
 
 _S = SessionStatus
 # Failed and cancelled sessions can be resumed; a completed one is final.
@@ -77,6 +85,50 @@ class SessionStore:
             _audit(db, "session.status", record.id, {"from": record.status, "to": status})
             record.status = status
         return record
+
+    def save_intake(
+        self, session_id: str, root: Path, items: Iterable[Item], result: Classification
+    ) -> None:
+        """Store identified files, with paths relative to the session folder, and the result."""
+        with self._db.session() as db:
+            db.add_all(
+                Evidence(
+                    session_id=session_id,
+                    kind=item.kind,
+                    path=str(item.path.relative_to(root)),
+                    sha256=item.sha256,
+                    size=item.size,
+                    source="ctfx",
+                    name=item.name,
+                    file_type=item.file_type,
+                    mime=item.mime,
+                    meta=item.meta,
+                    parent=item.parent,
+                )
+                for item in items
+            )
+            db.add(
+                ClassificationRecord(
+                    session_id=session_id,
+                    category=result.category,
+                    confidence=result.confidence,
+                    result=result.as_dict(),
+                )
+            )
+            detail = {"category": result.category, "confidence": result.confidence}
+            _audit(db, "session.classified", session_id, detail)
+
+    def evidence(self, session_id: str) -> list[Evidence]:
+        query = select(Evidence).where(Evidence.session_id == session_id).order_by(Evidence.id)
+        with self._db.session() as db:
+            return [*db.scalars(query)]
+
+    def classification(self, session_id: str) -> dict[str, Any] | None:
+        query = select(ClassificationRecord.result).where(
+            ClassificationRecord.session_id == session_id
+        )
+        with self._db.session() as db:
+            return db.scalar(query.order_by(ClassificationRecord.id.desc()).limit(1))
 
     def audit(
         self, event: str, session_id: str | None = None, detail: dict[str, Any] | None = None

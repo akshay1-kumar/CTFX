@@ -130,6 +130,25 @@ class Evidence(Base):
     size: Mapped[int]
     source: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=_now)
+    # Since schema 2. ``name`` is the label shown to people, such as a.zip!/b.txt.
+    name: Mapped[str] = mapped_column(Text, default="", server_default="")
+    file_type: Mapped[str | None] = mapped_column(String(32))
+    mime: Mapped[str | None] = mapped_column(String(128))
+    meta: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    parent: Mapped[str | None] = mapped_column(Text)
+
+
+class ClassificationRecord(Base):
+    """Since schema 2. The newest row of a session is the current classification."""
+
+    __tablename__ = "classifications"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey("sessions.id"), index=True)
+    category: Mapped[str] = mapped_column(String(32))
+    confidence: Mapped[float]
+    result: Mapped[dict[str, Any]] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime, default=_now)
 
 
 class Execution(Base):

@@ -2,8 +2,9 @@
 
 CTF analysis and automation framework for Kali Linux. AI assistance is optional and off by default.
 
-**Status: 5.0.0.dev1, Phase 1 of 14.** The foundation is in place: packaging, CLI,
-configuration and database. **CTFX cannot analyse challenges yet**; that starts in Phase 2.
+**Status: 5.0.0.dev2, Phase 2 of 14.** CTFX takes in a challenge, identifies every file and
+suggests a category. **It does not run security tools or solve anything yet.** Recommended tools
+are suggestions; CTFX does not check whether they are installed until Phase 3.
 
 ## Install
 
@@ -23,6 +24,9 @@ python3 -m venv .venv
 | Command | Purpose |
 |---|---|
 | `ctfx` | Status overview |
+| `ctfx analyze --file FILE` | Identify a file or archive |
+| `ctfx analyze --dir DIRECTORY` | Identify everything in a directory |
+| `ctfx analyze --url URL [--fetch]` | Classify a URL; `--fetch` sends one GET request to it |
 | `ctfx doctor [--json]` | Check CTFX's own setup; exits 1 if something is broken |
 | `ctfx config show [NAME]` | Print the effective configuration |
 | `ctfx config validate` | Check the configuration |
@@ -31,7 +35,34 @@ python3 -m venv .venv
 | `ctfx sessions [--limit N] [--json]` | List sessions |
 | `ctfx sessions show ID [--json]` | Show a session and its history |
 
-Exit codes: 0 success, 1 failure, 2 bad usage or configuration, 3 database, 4 not found.
+Exit codes: 0 success, 1 failure, 2 bad usage or configuration, 3 database, 4 not found, 5 bad input.
+
+## Identifying a challenge
+
+```bash
+ctfx analyze --file challenge.zip --description "I lost my RSA key. nc host.example 1337"
+ctfx analyze --dir ./challenge --description-file challenge.md --json
+```
+
+The input is copied to `workspace/SESSION_ID/` as read-only files and hashed with SHA-256. Your own
+files are not changed, and **nothing from a challenge is ever executed**.
+
+- **File types** come from content only. Names and extensions are never used as evidence.
+- **Archives** (zip, tar, gzip, bzip2, xz) are unpacked recursively within the `limits` in
+  `settings.yaml`. Encrypted archives are reported, not cracked. 7z, rar and zstd are recognised
+  but not unpacked yet.
+- **APK, JAR and Office files** are identified as such and not unpacked.
+- **URLs** cause no network traffic unless you pass `--fetch`. Redirects to another host are
+  reported, not followed. Credentials in a URL are used for the request but never stored.
+- **Dependency and Git folders** (`node_modules`, `.venv`, `.git` and similar) are identified but
+  do not affect the category.
+
+### Reading the score
+
+Each observation adds weight to a category, and the output lists the observations it used. The
+weights are hand-set, so a score ranks the categories; it is **not** a measured probability.
+Below 0.3 the result is `misc` with score 0, meaning "not enough evidence". A single picture or an
+ordinary binary honestly scores around 0.5. Adding the challenge description helps most.
 
 ## Configuration
 
@@ -80,6 +111,8 @@ ctfx/
   core/            paths, errors, secrets, logging
   config/          default YAML files, schemas, loader
   database/        tables, engine and migrations, session store
+  detection/       file signatures, metadata, archives, URLs, intake
+  classification/  rules and scoring
   cli/             commands and doctor checks
 tests/
 ```
@@ -103,8 +136,8 @@ function to `MIGRATIONS`.
 | Phase | Scope | State |
 |---|---|---|
 | 1 | Packaging, CLI, configuration, database | done |
-| 2 | Input handling and challenge detection | next |
-| 3 | Tool registry and discovery | |
+| 2 | Input handling and challenge detection | done |
+| 3 | Tool registry and discovery | next |
 | 4 | Security tool adapters | |
 | 5 | Core analysis categories | |
 | 6 | Application integration manager | |

@@ -169,3 +169,39 @@ def test_concurrent_first_use(tmp_path):
     db = Database(path)
     assert SessionStore(db).count() == 20
     db.close()
+
+
+V1_EVIDENCE = """
+CREATE TABLE sessions (id VARCHAR(32) NOT NULL PRIMARY KEY, target_kind VARCHAR(9) NOT NULL,
+  target TEXT NOT NULL, description TEXT NOT NULL, mode VARCHAR(4) NOT NULL,
+  status VARCHAR(9) NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL);
+CREATE TABLE evidence (id INTEGER NOT NULL PRIMARY KEY,
+  session_id VARCHAR(32) NOT NULL REFERENCES sessions (id), kind VARCHAR(32) NOT NULL,
+  path TEXT NOT NULL, sha256 VARCHAR(64) NOT NULL, size INTEGER NOT NULL,
+  source VARCHAR(64) NOT NULL, created_at DATETIME NOT NULL);
+INSERT INTO sessions VALUES ('s1', 'file', '/a', '', 'semi', 'created',
+  '2026-12-22 00:00:00.000000', '2026-12-22 00:00:00.000000');
+INSERT INTO evidence VALUES (1, 's1', 'original', 'a', '%s', 1, 'user',
+  '2026-12-22 00:00:00.000000');
+PRAGMA user_version = 1;
+""" % ("0" * 64)
+
+
+def test_upgrade_from_schema_1(tmp_path, database):
+    """The tables as Phase 1 created them, limited to those that the upgrade touches."""
+    raw = sqlite3.connect(tmp_path / "old.db")
+    raw.executescript(V1_EVIDENCE)
+    raw.close()
+    old = Database(tmp_path / "old.db")
+    store = SessionStore(old)
+    row = store.evidence("s1")[0]
+    assert (row.name, row.file_type, row.meta) == ("", None, None)
+    assert store.classification("s1") is None
+    for table in ("evidence", "classifications"):
+        columns = []
+        for db in (old, database):
+            with db.engine.connect() as conn:
+                info = conn.exec_driver_sql(f"PRAGMA table_info({table})").all()
+            columns.append({(c.name, c.type.replace("DOUBLE", "FLOAT"), c.notnull) for c in info})
+        assert columns[0] == columns[1]
+    old.close()

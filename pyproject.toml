@@ -14,6 +14,9 @@ dependencies = [
     "pydantic>=2.7",
     "PyYAML>=6.0",
     "SQLAlchemy>=2.0.30",
+    "httpx>=0.27",
+    "Pillow>=10.3",
+    "python-magic>=0.4.27",
 ]
 
 [project.optional-dependencies]
@@ -31,6 +34,7 @@ packages = ["ctfx"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["tests"]
 addopts = "-ra --strict-markers"
 
 [tool.ruff]
@@ -42,3 +46,4 @@ select = ["E", "F", "I", "B", "UP", "S"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S"]
+"ctfx/classification/rules.py" = ["E501"]  # tables read better as rows

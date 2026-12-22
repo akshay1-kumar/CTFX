@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict
 from enum import StrEnum
+from pathlib import Path
 from typing import Annotated, Any
 
 import typer
@@ -20,11 +21,12 @@ from ctfx import __version__
 from ctfx.cli.console import err, out, safe
 from ctfx.cli.doctor import Status, run_checks
 from ctfx.config import CONFIG_FILES, AppConfig, init_user_config, load_config
-from ctfx.core.errors import CtfxError
+from ctfx.core.errors import CtfxError, InputError
 from ctfx.core.logs import setup_logging
 from ctfx.core.paths import AppPaths
 from ctfx.database import Database, SessionStore
-from ctfx.database.models import AnalysisSession
+from ctfx.database.models import AnalysisSession, Evidence
+from ctfx.detection.intake import IntakeManager, Item
 
 log = logging.getLogger("ctfx.cli")
 
@@ -121,6 +123,113 @@ def doctor(as_json: JsonOption = False) -> None:
         raise typer.Exit(1)
 
 
+@app.command()
+def analyze(
+    file: Annotated[Path | None, typer.Option("--file", "-f", help="File or archive.")] = None,
+    directory: Annotated[Path | None, typer.Option("--dir", "-d", help="Directory.")] = None,
+    url: Annotated[str | None, typer.Option("--url", "-u", help="Challenge URL.")] = None,
+    description: Annotated[str, typer.Option(help="Challenge description.")] = "",
+    description_file: Annotated[
+        Path | None, typer.Option(help="Read the description from a file.")
+    ] = None,
+    fetch: Annotated[
+        bool, typer.Option("--fetch", help="With --url: send one GET request to it.")
+    ] = False,
+    as_json: JsonOption = False,
+) -> None:
+    """Identify a challenge's files and category. Nothing is executed.
+
+    Without --fetch, no network request is made.
+    """
+    if sum(value is not None for value in (file, directory, url)) != 1:
+        raise typer.BadParameter("give exactly one of --file, --dir or --url")
+    if fetch and url is None:
+        raise typer.BadParameter("--fetch needs --url")
+    if description_file:
+        if description:
+            raise typer.BadParameter("give --description or --description-file, not both")
+        try:
+            description = description_file.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            raise InputError(f"Cannot read {description_file}: {exc.strerror}") from exc
+    config = _load()
+    with _store(config) as store, err.status("Identifying..."):
+        manager = IntakeManager(config, store)
+        if file is not None:
+            result = manager.file(file, description)
+        elif directory is not None:
+            result = manager.directory(directory, description)
+        else:
+            result = manager.url(url or "", description, fetch)
+    assert result.classification is not None  # noqa: S101 - always set on success
+    classification = result.classification.as_dict()
+    if as_json:
+        _print_json(
+            {
+                "session": result.session.id,
+                **classification,
+                "url": result.url,
+                "files": [_file_dict(item) for item in result.items],
+                "notes": result.notes,
+            }
+        )
+        return
+    _print_files(result.items)
+    if result.url:
+        for key, value in result.url.items():
+            if value not in ("", [], {}):
+                out.print(f"[bold]{key}[/]: {safe(value)}", soft_wrap=True)
+    _print_classification(classification)
+    for note in result.notes[:20]:
+        out.print(f"[yellow]Note:[/] {safe(note)}", soft_wrap=True)
+    if len(result.notes) > 20:
+        out.print(f"[yellow]...and {len(result.notes) - 20} more notes (see --json)[/]")
+    out.print(f"\nSession [bold]{result.session.id}[/]")
+
+
+def _file_dict(item: Item | Evidence) -> dict[str, Any]:
+    return {
+        "name": item.name,
+        "file_type": item.file_type,
+        "mime": item.mime,
+        "size": item.size,
+        "sha256": item.sha256,
+        "kind": item.kind,
+        "parent": item.parent,
+        "metadata": item.meta,
+    }
+
+
+def _print_files(items: Sequence[Item | Evidence], limit: int = 40) -> None:
+    if not items:
+        return
+    table = Table("File", "Type", "Size", "Details", title=f"Files ({len(items)})")
+    for item in items[:limit]:
+        meta = {k: v for k, v in (item.meta or {}).items() if v not in (None, False, "", [])}
+        details = ", ".join(k if v is True else f"{k}={v}" for k, v in meta.items())
+        table.add_row(safe(item.name), item.file_type, f"{item.size:,}", safe(details[:160]))
+    out.print(table)
+    if len(items) > limit:
+        out.print(f"...and {len(items) - limit} more files (see --json)")
+
+
+def _print_classification(data: dict[str, Any]) -> None:
+    grid = Table.grid(padding=(0, 2))
+    if data["confidence"]:
+        grid.add_row("Category", f"[bold green]{data['category']}[/]  score {data['confidence']}")
+    else:
+        grid.add_row("Category", "[yellow]unknown[/]: too little evidence")
+    if data["secondary_categories"]:
+        also = (f"{name} {data['scores'][name]}" for name in data["secondary_categories"])
+        grid.add_row("Also", ", ".join(also))
+    if data["recommended_tools"]:
+        grid.add_row("Tools", ", ".join(data["recommended_tools"]))
+    for signal in data["evidence"][:8]:
+        reason = f"{signal['category']} +{signal['weight']:.2f}  {signal['reason']}"
+        grid.add_row("Because", safe(f"{reason}  ({signal['source'][:60]})"))
+    out.print(Panel(grid, title="Classification", expand=False))
+
+
 @config_app.command("show")
 def config_show(
     name: Annotated[ConfigName | None, typer.Argument(help="Only this file.")] = None,
@@ -212,8 +321,12 @@ def sessions_show(session_id: str, as_json: JsonOption = False) -> None:
     with _store(_load()) as store:
         record = store.get(session_id)
         events = store.audit_events(record.id)
+        files = store.evidence(record.id)
+        classification = store.classification(record.id)
     data = _as_dict(record)
     if as_json:
+        data["classification"] = classification
+        data["files"] = [_file_dict(item) for item in files]
         data["history"] = [
             {"time": e.created_at.isoformat(), "event": e.event, "detail": e.detail} for e in events
         ]
@@ -223,6 +336,9 @@ def sessions_show(session_id: str, as_json: JsonOption = False) -> None:
     for key, value in data.items():
         grid.add_row(key, safe(value))
     out.print(Panel(grid, title="Session", expand=False))
+    _print_files(files)
+    if classification:
+        _print_classification(classification)
     for entry in events:
         detail = safe(json.dumps(entry.detail)) if entry.detail else ""
         out.print(f"{entry.created_at:%Y-%m-%d %H:%M:%S}  {safe(entry.event)}  {detail}")

@@ -92,6 +92,7 @@ class ToolsConfig(StrictModel):
 class Category(StrictModel):
     name: str
     enabled: bool = True
+    tools: list[Identifier] = []  # recommended when the evidence names no better ones
 
 
 class CategoriesConfig(StrictModel):

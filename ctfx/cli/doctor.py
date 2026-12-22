@@ -47,6 +47,7 @@ def run_checks(paths: AppPaths) -> list[Check]:
         _writable("Logs", paths.log_dir),
         _database(config.database),
         _disk(config.workspace),
+        _libmagic(),
     ]
 
 
@@ -54,6 +55,14 @@ def _python() -> Check:
     version = ".".join(map(str, sys.version_info[:3]))
     status = Status.OK if sys.version_info >= (3, 11) else Status.FAIL
     return Check("Python", status, version)
+
+
+def _libmagic() -> Check:
+    try:
+        import magic  # noqa: F401
+    except ImportError:
+        return Check("libmagic", Status.WARN, "not found, so no MIME types; apt install libmagic1")
+    return Check("libmagic", Status.OK, "available")
 
 
 def _user() -> Check:

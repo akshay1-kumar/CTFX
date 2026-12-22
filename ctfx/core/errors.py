@@ -15,3 +15,9 @@ class DatabaseError(CtfxError):
 
 class NotFoundError(CtfxError):
     exit_code = 4
+
+
+class InputError(CtfxError):
+    """The challenge input is missing, malformed or over a limit."""
+
+    exit_code = 5

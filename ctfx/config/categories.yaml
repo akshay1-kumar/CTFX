@@ -1,13 +1,47 @@
 # Challenge categories. Set enabled: false to leave one out of automatic classification.
+# tools are recommended after any that the evidence itself points to.
 categories:
-  web: {name: Web exploitation, enabled: true}
-  crypto: {name: Cryptography, enabled: true}
-  forensics: {name: Digital forensics, enabled: true}
-  steganography: {name: Steganography, enabled: true}
-  osint: {name: OSINT, enabled: true}
-  network: {name: Network analysis, enabled: true}
-  reverse: {name: Reverse engineering, enabled: true}
-  pwn: {name: Binary exploitation, enabled: true}
-  mobile: {name: Mobile security, enabled: true}
-  cloud: {name: Cloud and container security, enabled: true}
-  misc: {name: Miscellaneous, enabled: true}
+  web:
+    name: Web exploitation
+    enabled: true
+    tools: [whatweb, burp, ffuf, nikto]
+  crypto:
+    name: Cryptography
+    enabled: true
+    tools: [cyberchef, hashid, openssl, sympy]
+  forensics:
+    name: Digital forensics
+    enabled: true
+    tools: [exiftool, binwalk, strings, foremost]
+  steganography:
+    name: Steganography
+    enabled: true
+    tools: [exiftool, binwalk, zsteg, steghide]
+  osint:
+    name: OSINT
+    enabled: true
+    tools: [sherlock, theharvester, whois, exiftool]
+  network:
+    name: Network analysis
+    enabled: true
+    tools: [tshark, wireshark, capinfos]
+  reverse:
+    name: Reverse engineering
+    enabled: true
+    tools: [ghidra, radare2, strings, ltrace]
+  pwn:
+    name: Binary exploitation
+    enabled: true
+    tools: [checksec, gdb, pwntools, ropgadget]
+  mobile:
+    name: Mobile security
+    enabled: true
+    tools: [jadx, apktool, mobsf]
+  cloud:
+    name: Cloud and container security
+    enabled: true
+    tools: [trivy, checkov, docker]
+  misc:
+    name: Miscellaneous
+    enabled: true
+    tools: [file, strings, xxd]

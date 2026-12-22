@@ -15,10 +15,28 @@ from ctfx.core.errors import DatabaseError
 from ctfx.core.paths import ensure_private_dir
 from ctfx.database.models import Base
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+
+
+def _add_identification(conn: Connection) -> None:
+    # Written out rather than taken from the models, which will keep changing.
+    for statement in (
+        "ALTER TABLE evidence ADD COLUMN name TEXT DEFAULT '' NOT NULL",
+        "ALTER TABLE evidence ADD COLUMN file_type VARCHAR(32)",
+        "ALTER TABLE evidence ADD COLUMN mime VARCHAR(128)",
+        "ALTER TABLE evidence ADD COLUMN meta JSON",
+        "ALTER TABLE evidence ADD COLUMN parent TEXT",
+        "CREATE TABLE classifications (id INTEGER NOT NULL PRIMARY KEY, "
+        "session_id VARCHAR(32) NOT NULL REFERENCES sessions (id), "
+        "category VARCHAR(32) NOT NULL, confidence FLOAT NOT NULL, "
+        "result JSON NOT NULL, created_at DATETIME NOT NULL)",
+        "CREATE INDEX ix_classifications_session_id ON classifications (session_id)",
+    ):
+        conn.exec_driver_sql(statement)
+
 
 # MIGRATIONS[n] upgrades version n to n + 1. Never edit one that has been released.
-MIGRATIONS: dict[int, Callable[[Connection], None]] = {}
+MIGRATIONS: dict[int, Callable[[Connection], None]] = {1: _add_identification}
 
 _AUDIT_TRIGGERS = tuple(
     f"CREATE TRIGGER audit_log_no_{verb.lower()} BEFORE {verb} ON audit_log "
