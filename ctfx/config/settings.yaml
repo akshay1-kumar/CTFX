@@ -1,0 +1,27 @@
+# General settings.
+
+# null means the standard location; see `ctfx config path`.
+workspace: null
+database: null
+
+log_level: INFO   # DEBUG, INFO, WARNING or ERROR
+
+# Limits applied to untrusted challenge input.
+limits:
+  max_file_mb: 2048
+  max_archive_depth: 5
+  max_archive_files: 10000
+  max_archive_total_mb: 4096
+  max_archive_ratio: 200
+
+# Limits applied to every external tool run.
+execution:
+  timeout_seconds: 300
+  max_retries: 1
+  max_parallel: 2
+  max_memory_mb: 4096
+  max_output_mb: 64
+
+# Prefixes recognised in the PREFIX{...} flag format.
+flags:
+  prefixes: [flag, FLAG, CTF, HICAS, HTB, THM, picoCTF]

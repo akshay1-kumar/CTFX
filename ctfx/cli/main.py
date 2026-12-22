@@ -1,0 +1,232 @@
+"""The ``ctfx`` command."""
+
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import asdict
+from enum import StrEnum
+from typing import Annotated, Any
+
+import typer
+import yaml
+from rich.panel import Panel
+from rich.table import Table
+from typer.core import TyperGroup
+
+from ctfx import __version__
+from ctfx.cli.console import err, out, safe
+from ctfx.cli.doctor import Status, run_checks
+from ctfx.config import CONFIG_FILES, AppConfig, init_user_config, load_config
+from ctfx.core.errors import CtfxError
+from ctfx.core.logs import setup_logging
+from ctfx.core.paths import AppPaths
+from ctfx.database import Database, SessionStore
+from ctfx.database.models import AnalysisSession
+
+log = logging.getLogger("ctfx.cli")
+
+
+class CtfxGroup(TyperGroup):
+    """Turns expected errors into one message and an exit code."""
+
+    def invoke(self, ctx: Any) -> Any:
+        try:
+            return super().invoke(ctx)
+        except CtfxError as exc:
+            log.error("%s", exc)
+            err.print(f"[bold red]Error:[/] {safe(exc)}", soft_wrap=True)
+            raise typer.Exit(exc.exit_code) from exc
+
+
+app = typer.Typer(
+    cls=CtfxGroup,
+    help="CTFX: AI-optional CTF analysis and automation.",
+    invoke_without_command=True,
+    pretty_exceptions_show_locals=False,  # locals could contain secrets
+)
+config_app = typer.Typer(help="Show, check and create configuration.", no_args_is_help=True)
+sessions_app = typer.Typer(help="List and inspect sessions.", invoke_without_command=True)
+app.add_typer(config_app, name="config")
+app.add_typer(sessions_app, name="sessions")
+
+ConfigName = StrEnum("ConfigName", {name: name for name in CONFIG_FILES})
+JsonOption = Annotated[bool, typer.Option("--json", help="Print JSON.")]
+
+
+def _load() -> AppConfig:
+    paths = AppPaths.from_env()
+    config = load_config(paths)
+    setup_logging(paths.log_dir, config.settings.log_level)
+    return config
+
+
+@contextmanager
+def _store(config: AppConfig) -> Iterator[SessionStore]:
+    database = Database(config.database)
+    try:
+        yield SessionStore(database)
+    finally:
+        database.close()
+
+
+def _print_json(data: Any) -> None:
+    typer.echo(json.dumps(data, indent=2, default=str))
+
+
+def _version(value: bool) -> None:
+    if value:
+        typer.echo(f"ctfx {__version__}")
+        raise typer.Exit
+
+
+@app.callback()
+def root(
+    ctx: typer.Context,
+    version: Annotated[
+        bool, typer.Option("--version", callback=_version, is_eager=True, help="Show version.")
+    ] = False,
+) -> None:
+    if ctx.invoked_subcommand is not None:
+        return
+    config = _load()
+    with _store(config) as store:
+        count = store.count()
+    enabled = sum(c.enabled for c in config.categories.categories.values())
+    grid = Table.grid(padding=(0, 2))
+    grid.add_row("Workspace", safe(config.workspace))
+    grid.add_row("Sessions", str(count))
+    grid.add_row("Categories", f"{enabled} enabled")
+    grid.add_row("AI", str(config.ai.mode))
+    out.print(Panel(grid, title=f"CTFX {__version__}", expand=False))
+    out.print("Run [bold]ctfx --help[/] for commands, or [bold]ctfx doctor[/] to check the setup.")
+
+
+@app.command()
+def doctor(as_json: JsonOption = False) -> None:
+    """Check that CTFX itself is set up correctly."""
+    checks = run_checks(AppPaths.from_env())
+    if as_json:
+        _print_json([asdict(check) for check in checks])
+    else:
+        colours = {Status.OK: "green", Status.WARN: "yellow", Status.FAIL: "red"}
+        table = Table("Check", "Status", "Detail", title="CTFX doctor")
+        for check in checks:
+            colour = colours[check.status]
+            table.add_row(check.name, f"[{colour}]{check.status.upper()}[/]", safe(check.detail))
+        out.print(table)
+    if any(check.status is Status.FAIL for check in checks):
+        raise typer.Exit(1)
+
+
+@config_app.command("show")
+def config_show(
+    name: Annotated[ConfigName | None, typer.Argument(help="Only this file.")] = None,
+) -> None:
+    """Print the effective configuration."""
+    config = _load()
+    names = [name.value] if name else list(CONFIG_FILES)
+    for item in names:
+        data = getattr(config, item).model_dump(mode="json")
+        typer.echo(f"# {item}.yaml\n{yaml.safe_dump(data, sort_keys=False)}")
+
+
+@config_app.command("path")
+def config_path() -> None:
+    """Show where CTFX keeps its files."""
+    config = _load()
+    for label, path in (
+        ("config", config.paths.config_dir),
+        ("workspace", config.workspace),
+        ("database", config.database),
+        ("logs", config.paths.log_dir),
+    ):
+        typer.echo(f"{label}: {path}")
+
+
+@config_app.command("validate")
+def config_validate() -> None:
+    """Check the configuration and list the user files in effect."""
+    config = _load()
+    out.print("[green]Configuration is valid.[/]")
+    for path in config.user_files:
+        out.print(f"  {safe(path)}", soft_wrap=True)
+
+
+@config_app.command("init")
+def config_init() -> None:
+    """Create commented-out config templates. Existing files are kept."""
+    created, kept = init_user_config(AppPaths.from_env())
+    for path in created:
+        out.print(f"[green]created[/] {safe(path)}", soft_wrap=True)
+    for path in kept:
+        out.print(f"[yellow]kept[/]    {safe(path)}", soft_wrap=True)
+
+
+def _as_dict(record: AnalysisSession) -> dict[str, Any]:
+    return {
+        "id": record.id,
+        "status": record.status,
+        "mode": record.mode,
+        "target_kind": record.target_kind,
+        "target": record.target,
+        "description": record.description,
+        "created_at": record.created_at.isoformat(),
+        "updated_at": record.updated_at.isoformat(),
+    }
+
+
+@sessions_app.callback()
+def sessions(
+    ctx: typer.Context,
+    limit: Annotated[int, typer.Option(min=1, max=1000, help="How many to list.")] = 20,
+    as_json: JsonOption = False,
+) -> None:
+    if ctx.invoked_subcommand is not None:
+        return
+    with _store(_load()) as store:
+        records = store.list(limit)
+    if as_json:
+        _print_json([_as_dict(record) for record in records])
+        return
+    if not records:
+        out.print("No sessions yet.")
+        return
+    table = Table("ID", "Created (UTC)", "Status", "Mode", "Target", title="Sessions")
+    for record in records:
+        table.add_row(
+            record.id,
+            f"{record.created_at:%Y-%m-%d %H:%M}",
+            record.status,
+            record.mode,
+            safe(record.target),
+        )
+    out.print(table)
+
+
+@sessions_app.command("show")
+def sessions_show(session_id: str, as_json: JsonOption = False) -> None:
+    """Show one session and its history. A unique beginning of the ID is enough."""
+    with _store(_load()) as store:
+        record = store.get(session_id)
+        events = store.audit_events(record.id)
+    data = _as_dict(record)
+    if as_json:
+        data["history"] = [
+            {"time": e.created_at.isoformat(), "event": e.event, "detail": e.detail} for e in events
+        ]
+        _print_json(data)
+        return
+    grid = Table.grid(padding=(0, 2))
+    for key, value in data.items():
+        grid.add_row(key, safe(value))
+    out.print(Panel(grid, title="Session", expand=False))
+    for entry in events:
+        detail = safe(json.dumps(entry.detail)) if entry.detail else ""
+        out.print(f"{entry.created_at:%Y-%m-%d %H:%M:%S}  {safe(entry.event)}  {detail}")
+
+
+def main() -> None:
+    app()

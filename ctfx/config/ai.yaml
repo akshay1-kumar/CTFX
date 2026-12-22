@@ -1,0 +1,27 @@
+# AI assistance is optional and off by default.
+mode: "off"            # off, assist or active
+provider: ollama       # a key from providers below
+
+privacy:
+  allow_cloud: false       # must be true before a cloud provider can be selected
+  send_raw_files: false
+  redact_secrets: true
+
+# model: null means that you must choose one before using the provider.
+providers:
+  ollama:
+    kind: local
+    endpoint: http://127.0.0.1:11434
+    model: null
+  openai:
+    kind: cloud
+    api_key_env: OPENAI_API_KEY
+    model: null
+  anthropic:
+    kind: cloud
+    api_key_env: ANTHROPIC_API_KEY
+    model: null
+  gemini:
+    kind: cloud
+    api_key_env: GEMINI_API_KEY
+    model: null

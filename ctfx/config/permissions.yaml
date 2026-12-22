@@ -1,0 +1,12 @@
+# What CTFX may do. Values: auto, approval (ask every time) or deny.
+#
+# Only local_analysis accepts auto. For the others CTFX rejects auto when it
+# loads this file, so no configuration can switch the approval step off.
+actions:
+  local_analysis: auto       # read-only analysis of files already on this machine
+  external_network: approval # any traffic to a remote host
+  active_scan: approval      # port scans, fuzzing, crawling
+  exploitation: approval     # sending exploits or payloads
+  intrusive: approval        # running challenge binaries, attaching to processes
+  destructive: approval      # changing or deleting data outside the workspace
+  privileged: approval       # anything that needs root

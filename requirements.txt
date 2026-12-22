@@ -1,0 +1,6 @@
+# Runtime dependencies. Kept identical to pyproject.toml by tests/test_packaging.py.
+typer>=0.12
+rich>=13.7
+pydantic>=2.7
+PyYAML>=6.0
+SQLAlchemy>=2.0.30

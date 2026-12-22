@@ -1,0 +1,9 @@
+# Per-tool overrides. Tools are found on PATH unless a path is given here.
+#
+# tools:
+#   ghidra:
+#     path: /opt/ghidra/support/analyzeHeadless
+#     timeout_seconds: 1800
+#   sqlmap:
+#     enabled: false
+tools: {}

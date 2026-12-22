@@ -1,0 +1,25 @@
+# Application integrations. Secrets are never stored here: *_env settings hold
+# the NAME of an environment variable or keyring entry.
+
+# Local service that application extensions talk to.
+gateway:
+  host: 127.0.0.1
+  port: 8765
+  allow_remote: false   # must be true before a non-loopback host is accepted
+  token_env: CTFX_GATEWAY_TOKEN
+
+applications:
+  burp:
+    enabled: true
+    endpoint: http://127.0.0.1:1337
+    api_key_env: CTFX_BURP_API_KEY
+  zap:
+    enabled: true
+    endpoint: http://127.0.0.1:8080
+    api_key_env: CTFX_ZAP_API_KEY
+  mobsf:
+    enabled: true
+    endpoint: http://127.0.0.1:8000
+    api_key_env: CTFX_MOBSF_API_KEY
+  wireshark: {enabled: true}
+  ghidra: {enabled: true}
