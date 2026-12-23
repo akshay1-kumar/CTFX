@@ -102,8 +102,8 @@ def identify(sample: Sample) -> str:
     for offset, magic, kind in _MAGIC:
         if head.startswith(magic, offset):
             if kind == "elf" and head[4:6] in (b"\x01\x01", b"\x02\x01", b"\x01\x02", b"\x02\x02"):
-                order = "little" if head[5] == 1 else "big"
-                return "elf-core" if int.from_bytes(head[16:18], order) == 4 else "elf"
+                number = head[16:18] if head[5] == 2 else head[16:18][::-1]
+                return "elf-core" if number == b"\0\4" else "elf"
             return kind
     if head.startswith(b"MZ"):
         offset = int.from_bytes(head[60:64], "little")
@@ -123,6 +123,8 @@ def identify(sample: Sample) -> str:
         return "pyc"
     if head[0x438:0x43A] == b"\x53\xef":
         return "disk-ext"
+    if head[510:512] == b"\x55\xaa" and (head[54:57] == b"FAT" or head[82:87] == b"FAT32"):
+        return "disk-fat"
     if head[510:512] == b"\x55\xaa" and _has_partitions(head):
         return "disk-mbr"
     text = decode_text(head)

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ctfx.classification.engine import Signal
+from ctfx.detection.encodings import looks_encoded, looks_shifted
 
 _IMAGE = ("exiftool", "binwalk", "zsteg", "steghide")
 _ELF = ("checksec", "ghidra", "radare2", "strings")
@@ -58,7 +59,7 @@ _BY_TYPE: dict[str, tuple[tuple[str, float, tuple[str, ...]], ...]] = {
     "html": (("web", 0.5, ("burp",)),),
     **{
         f"disk-{name}": (("forensics", 0.85, _DISK),)
-        for name in ("ewf", "qcow", "vmdk", "squashfs", "ntfs", "iso", "ext", "mbr")
+        for name in ("ewf", "qcow", "vmdk", "squashfs", "ntfs", "fat", "iso", "ext", "mbr")
     },
     **{
         name: (("steganography", 0.45, _IMAGE), ("forensics", 0.25, ("exiftool",)))
@@ -110,6 +111,12 @@ _CONTENT_RULES = (
           "web server access log", "strings"),
     _rule("system-log", "forensics", 0.5, r"^\w{3} [ \d]\d \d\d:\d\d:\d\d \S+ [\w./-]+(?:\[\d+\])?: ",
           "system log", "strings"),
+    _rule("scan-report", "network", 0.6, r"^\d{1,5}/(?:tcp|udp)[ \t]+(?:open|closed|filtered)\b",
+          "port scan report", "nmap"),
+    _rule("router-config", "network", 0.6, r"^interface [A-Z][\w-]*\d[\w/.]*[ \t]*\n(?:[ \t]+[^\n]*\n){0,20}?[ \t]+(?:no )?ip address\b",
+          "router or switch configuration"),
+    _rule("keystream", "crypto", 0.5, r"\bkey_?stream\b|\bbytes\(\s*\w+\s*\^\s*\w+[^\n]{0,40}\bfor\b",
+          "code that mixes data with a key by XOR", "cyberchef"),
     _rule("pwntools", "pwn", 0.4, r"^[ \t]*from pwn import", "script using pwntools", "pwntools"),
     _rule("unsafe-c", "pwn", 0.55, r"\b(?:gets|strcpy|strcat|sprintf)\s*\(", "C code calling unsafe functions",
           "checksec", "gdb"),
@@ -125,7 +132,7 @@ _CONTENT_RULES = (
 )  # fmt: skip
 
 _DESCRIPTION_RULES = (
-    _rule("d-web", "web", 0.4, r"\b(?:website|web ?app\w*|cookies?|sql injection|sqli|xss|ssrf|ssti|csrf|jwt|login page|http headers?)\b",
+    _rule("d-web", "web", 0.4, r"\b(?:website|web ?app\w*|cookies?|sql injection|sqli|xss|ssrf|ssti|csrf|jwt|login page|http headers?|web ?(?:server|site|portal|service|application)s?|robots\.txt|admin (?:panel|page|portal))\b",
           "description mentions web topics"),
     _rule("d-crypto", "crypto", 0.45, r"\b(?:rsa|aes|cipher\w*|encrypt\w*|decrypt\w*|crypto\w*|modulus|xor(?:ed)?|vigen[eè]re|caesar|base64|hash(?:es|ed)?)\b",
           "description mentions cryptography"),
@@ -133,7 +140,7 @@ _DESCRIPTION_RULES = (
           "description mentions forensics"),
     _rule("d-stego", "steganography", 0.5, r"\b(?:stegan\w*|stego|lsb|hidden (?:in|inside|within) (?:the |this |an? )?(?:image|picture|photo|audio|song))\b",
           "description mentions hidden data"),
-    _rule("d-osint", "osint", 0.5, r"\b(?:osint|geolocat\w*|social media|where was (?:this|the) (?:photo|picture)|find (?:the )?(?:location|person))\b",
+    _rule("d-osint", "osint", 0.5, r"\b(?:osint|open[- ]source intelligence|geolocat\w*|social media|(?:web|internet) archive|wayback|public (?:profile|record|post)s?|where was (?:this|the) (?:photo|picture)|find (?:the )?(?:location|person))\b",
           "description mentions open-source research"),
     _rule("d-network", "network", 0.45, r"\b(?:pcap\w*|packets?|wireshark|network (?:traffic|capture)|captured traffic|dns queries)\b",
           "description mentions network traffic"),
@@ -232,6 +239,14 @@ def text_signals(text: str, kind: str, name: str) -> Iterator[Signal]:
             continue
         if rule.pattern.search(text):
             yield Signal(rule.category, rule.weight, rule.name, rule.reason, name, rule.tools)
+    if kind != "text":
+        return
+    if encoding := looks_encoded(text):
+        reason = f"the whole file is one {encoding} value"
+        yield Signal("crypto", 0.5, "encoded", reason, name, ("cyberchef",))
+    elif looks_shifted(text):
+        reason = "prose with its letters replaced"
+        yield Signal("crypto", 0.6, "shifted-text", reason, name, ("cyberchef",))
 
 
 def description_signals(text: str, source: str, scale: float = 1.0) -> Iterator[Signal]:

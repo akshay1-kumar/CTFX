@@ -16,7 +16,7 @@ import zlib
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import IO
+from typing import IO, Any
 
 from ctfx.config.models import InputLimits
 
@@ -117,7 +117,7 @@ def _members(
                 elif not member.isdir():
                     result.notes.append(f"{member.name[:200]}: link or device skipped")
     elif kind in ("gzip", "bzip2", "xz"):
-        opener = {"gzip": gzip.open, "bzip2": bz2.open, "xz": lzma.open}[kind]
+        opener: Any = {"gzip": gzip.open, "bzip2": bz2.open, "xz": lzma.open}[kind]
         name = Path(label.rsplit("!/", 1)[-1]).name
         yield (
             re.sub(r"\.(gz|bz2|xz)$", "", re.sub(r"\.(tgz|tbz2|txz)$", ".tar", name)),

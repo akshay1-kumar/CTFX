@@ -81,6 +81,13 @@ class ToolManager:
             raise ConfigError(f"tools.yaml: unknown tool(s): {', '.join(unknown)}")
         self._finder = finder or Finder()
 
+    @property
+    def search_path(self) -> str:
+        return self._finder.path
+
+    def program(self, name: str) -> Path | None:
+        return self._finder.program(name)
+
     def get(self, tool_id: str) -> Tool:
         if tool_id not in self.catalog:
             raise NotFoundError(f"No tool called {tool_id!r}; see `ctfx tools`")

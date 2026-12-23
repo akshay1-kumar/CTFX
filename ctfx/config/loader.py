@@ -104,8 +104,10 @@ def _merge(base: dict[str, Any], override: Mapping[str, Any]) -> dict[str, Any]:
     merged = dict(base)
     for key, value in override.items():
         current = merged.get(key)
-        both_maps = isinstance(current, dict) and isinstance(value, dict)
-        merged[key] = _merge(current, value) if both_maps else value
+        if isinstance(current, dict) and isinstance(value, dict):
+            merged[key] = _merge(current, value)
+        else:
+            merged[key] = value
     return merged
 
 

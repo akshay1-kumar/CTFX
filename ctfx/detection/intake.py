@@ -34,6 +34,10 @@ _PROSE_SCALE = 0.5
 _BUNDLED = {".git", ".venv", "venv", "node_modules", "site-packages"}
 
 
+def is_bundled(name: str) -> bool:
+    return bool(_BUNDLED & set(re.split(r"/|!/", name)[:-1]))
+
+
 @dataclass
 class Item:
     """One identified file. ``name`` is a label such as ``a.zip!/dir/b.txt``, never a path."""
@@ -226,7 +230,7 @@ class IntakeManager:
                 queue.extend(self._unpack(item, target, budget, result.notes))
             seen.add(item.sha256)
             text = decode_text(sample.head)
-            if _BUNDLED & set(re.split(r"/|!/", item.name)[:-1]):
+            if is_bundled(item.name):
                 bundled += 1
                 if text and text.startswith("ref: refs/"):
                     signals.append(

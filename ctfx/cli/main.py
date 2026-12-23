@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict
@@ -19,6 +20,9 @@ from rich.table import Table
 from typer.core import TyperGroup
 
 from ctfx import __version__
+from ctfx.automation.approval import ApprovalRequest
+from ctfx.automation.engine import Engine, Step
+from ctfx.automation.runner import Runner
 from ctfx.cli.console import err, out, safe
 from ctfx.cli.doctor import Status, run_checks
 from ctfx.config import CONFIG_FILES, AppConfig, init_user_config, load_config
@@ -26,9 +30,19 @@ from ctfx.core.errors import CtfxError, InputError
 from ctfx.core.logs import setup_logging
 from ctfx.core.paths import AppPaths
 from ctfx.database import Database, SessionStore
-from ctfx.database.models import AnalysisSession, Evidence
-from ctfx.detection.intake import IntakeManager, Item
+from ctfx.database.models import (
+    AnalysisSession,
+    AutomationMode,
+    Evidence,
+    Execution,
+    ExecutionStatus,
+    Verification,
+)
+from ctfx.detection.intake import IntakeManager
+from ctfx.evaluation import evaluate, load_manifest
+from ctfx.reports import collect, render
 from ctfx.tool_manager import ToolManager, ToolReport, ToolStatus
+from ctfx.tool_manager.adapters import operations_for
 
 log = logging.getLogger("ctfx.cli")
 
@@ -58,7 +72,7 @@ app.add_typer(config_app, name="config")
 app.add_typer(tools_app, name="tools")
 app.add_typer(sessions_app, name="sessions")
 
-ConfigName = StrEnum("ConfigName", {name: name for name in CONFIG_FILES})
+ConfigName = StrEnum("ConfigName", {name: name for name in CONFIG_FILES})  # type: ignore[misc]
 JsonOption = Annotated[bool, typer.Option("--json", help="Print JSON.")]
 
 
@@ -136,6 +150,10 @@ def analyze(
     description_file: Annotated[
         Path | None, typer.Option(help="Read the description from a file.")
     ] = None,
+    mode: Annotated[
+        AutomationMode | None,
+        typer.Option("--mode", help="Also analyse: semi asks, full does not."),
+    ] = None,
     fetch: Annotated[
         bool, typer.Option("--fetch", help="With --url: send one GET request to it.")
     ] = False,
@@ -165,23 +183,27 @@ def analyze(
             result = manager.directory(directory, description)
         else:
             result = manager.url(url or "", description, fetch)
+        stored = store.evidence(result.session.id)
     assert result.classification is not None  # noqa: S101 - always set on success
     classification = result.classification.as_dict()
     tools = ToolManager(config)
     missing = [t for t in classification["recommended_tools"] if not tools.installed(t)]
     classification["missing_tools"] = missing
+    if mode and as_json:
+        _print_json(_analyse(config, result.session.id, mode, None, quiet=True))
+        return
     if as_json:
         _print_json(
             {
                 "session": result.session.id,
                 **classification,
                 "url": result.url,
-                "files": [_file_dict(item) for item in result.items],
+                "files": [_file_dict(item) for item in stored],
                 "notes": result.notes,
             }
         )
         return
-    _print_files(result.items)
+    _print_files(stored)
     if result.url:
         for key, value in result.url.items():
             if value not in ("", [], {}):
@@ -192,10 +214,227 @@ def analyze(
     if len(result.notes) > 20:
         out.print(f"[yellow]...and {len(result.notes) - 20} more notes (see --json)[/]")
     out.print(f"\nSession [bold]{result.session.id}[/]")
+    if mode:
+        _analyse(config, result.session.id, mode, None)
 
 
-def _file_dict(item: Item | Evidence) -> dict[str, Any]:
+def _choose(step: Step) -> bool:
+    err.print(f"\n[bold]{step.tool} {step.operation}[/] on {safe(step.evidence.name)}")
+    err.print(f"  Why: {safe(step.reason)}. It only reads the file, inside the sandbox.")
+    return typer.confirm("Run it?", default=True, err=True)
+
+
+def _analyse(
+    config: AppConfig,
+    session_id: str,
+    mode: AutomationMode,
+    rules: Path | None,
+    quiet: bool = False,
+) -> dict[str, Any]:
+    """Run the engine and return the report data."""
+    interactive = sys.stdin.isatty()
+    semi = mode is AutomationMode.SEMI
+    with _store(config) as store:
+        session_id = store.get(session_id).id
+        # Full mode never asks: whatever needs approval is recorded and left out.
+        runner = (
+            Runner(config, store, ToolManager(config), _ask)
+            if semi and interactive
+            else Runner(config, store, ToolManager(config))
+        )
+        engine = Engine(config, store, runner)
+        if semi and not interactive:
+            plan = engine.plan(session_id, rules)
+            if not quiet:
+                out.print("No terminal to ask on, so nothing was run. Proposed steps:")
+                for step in plan:
+                    name = safe(step.evidence.name)
+                    out.print(f"  {step.tool} {step.operation} on {name}: {step.reason}")
+            data = collect(store, session_id)
+            data["proposed_steps"] = [
+                {"tool": s.tool, "operation": s.operation, "file": s.evidence.id, "why": s.reason}
+                for s in plan
+            ]
+            return data
+        if semi:
+            summary = engine.run(session_id, mode, _choose, rules)
+        else:
+            with err.status("Analysing...") as status:
+                summary = engine.run(
+                    session_id, mode, None, rules, lambda text: status.update(safe(text))
+                )
+        data = collect(store, session_id)
+        data["skipped"] = summary.skipped
+    if quiet:
+        return data
+    failed = len(data["errors"])
+    out.print(f"\nRan {len(summary.done)} step(s), {failed} failed, {summary.declined} declined.")
+    for note in summary.skipped[:20]:
+        out.print(f"[yellow]Skipped:[/] {safe(note)}", soft_wrap=True)
+    for finding in data["unverified_observations"]:
+        text = f"{finding['title']}: {finding['description'][:200]}"
+        out.print(f"[cyan]Observation[/] {safe(text)}", soft_wrap=True)
+    for flag in data["flag_candidates"][:20]:
+        text = f"{flag['value']}  ({flag['found_by']}, confidence {flag['confidence']})"
+        out.print(f"[bold magenta]Flag candidate[/] {safe(text)}", soft_wrap=True)
+    if not data["flag_candidates"]:
+        out.print("No flag candidates.")
+    out.print(f"Report: ctfx report {session_id}")
+    return data
+
+
+@app.command("resume")
+def resume(
+    session_id: str,
+    mode: Annotated[AutomationMode | None, typer.Option("--mode", help="semi or full.")] = None,
+    rules: Annotated[Path | None, typer.Option("--rules", help="Also match YARA rules.")] = None,
+    as_json: JsonOption = False,
+) -> None:
+    """Analyse a session, or continue one that was stopped. Earlier results are reused."""
+    config = _load()
+    if mode is None:
+        with _store(config) as store:
+            mode = store.get(session_id).mode
+    data = _analyse(config, session_id, mode, rules, quiet=as_json)
+    if as_json:
+        _print_json(data)
+
+
+class ReportFormat(StrEnum):
+    MARKDOWN = "markdown"
+    HTML = "html"
+    JSON = "json"
+
+
+@app.command("report")
+def report(
+    session_id: str,
+    report_format: Annotated[ReportFormat, typer.Option("--format")] = ReportFormat.MARKDOWN,
+    output: Annotated[Path | None, typer.Option("--output", "-o", help="New file.")] = None,
+) -> None:
+    """Print the report of a session, or write it to a new file."""
+    with _store(_load()) as store:
+        text = render(collect(store, session_id), report_format)
+    if output is None:
+        # Not through Rich: this is meant to be redirected.
+        typer.echo(text, nl=False)
+        return
+    try:
+        with output.open("x", encoding="utf-8") as handle:
+            handle.write(text)
+    except OSError as exc:
+        raise InputError(f"Cannot write {output}: {exc.strerror}") from exc
+    out.print(f"Wrote {safe(output)}", soft_wrap=True)
+
+
+@app.command("evaluate")
+def evaluate_command(
+    manifest: Annotated[Path, typer.Argument(help="YAML file with labelled challenges.")],
+    description: Annotated[
+        bool, typer.Option("--description/--no-description", help="Use the challenge text.")
+    ] = True,
+    tools: Annotated[bool, typer.Option("--tools/--no-tools", help="Also run tools.")] = True,
+    as_json: JsonOption = False,
+) -> None:
+    """Measure classification, flags and tools against labelled challenges."""
+    config = _load()
+    data = evaluate(config, load_manifest(manifest), manifest.parent, description, tools)
+    if as_json:
+        _print_json(data)
+        return
+    found = data["classification"]
+    out.print(f"[bold]{safe(data['name'])}[/]: {found['correct']} of {found['cases']} correct")
+    for case in data["cases"]:
+        good = case["predicted"] == case["expected"]
+        text = f"{case['id']}: expected {case['expected']}, got {case['predicted']}"
+        colour = "green" if good else "red"
+        out.print(f"  [{colour}]{safe(text)}[/] ({case['confidence']}) {safe(case['error'])}")
+    shown = {key: data[key] for key in ("classification", "flags", "tools") if data[key]}
+    out.print(safe(yaml.safe_dump(shown, sort_keys=False)))
+
+
+@app.command("verify")
+def verify(
+    session_id: str,
+    kind: Annotated[str, typer.Argument(help="finding or flag")],
+    number: int,
+    verdict: Annotated[Verification, typer.Argument(help="Your verdict.")],
+) -> None:
+    """Record your own verdict on a finding or a flag candidate."""
+    if kind not in ("finding", "flag"):
+        raise typer.BadParameter("give finding or flag")
+    with _store(_load()) as store:
+        store.verify(session_id, kind, number, verdict)
+    out.print(f"{kind} {number}: {verdict}")
+
+
+def _ask(request: ApprovalRequest) -> bool:
+    """Put the exact command to the user. Without a terminal the answer is no."""
+    if not sys.stdin.isatty():
+        return False
+    err.print(f"[bold]{request.tool} {request.operation}[/] needs approval: {request.action}")
+    err.print(f"  {safe(' '.join(request.argv))}", soft_wrap=True)
+    return typer.confirm("Run this command?", default=False, err=True)
+
+
+@app.command("run")
+def run_tool(
+    session_id: Annotated[str, typer.Argument(help="Session, or the beginning of its ID.")],
+    tool: Annotated[str, typer.Argument(help="A tool with operations.")],
+    operation: Annotated[str | None, typer.Option("--op", help="See `ctfx tools show`.")] = None,
+    file: Annotated[int | None, typer.Option("--file", "-f", help="File number.")] = None,
+    rules: Annotated[Path | None, typer.Option("--rules", help="YARA rules file.")] = None,
+    offset: Annotated[
+        int | None, typer.Option("--offset", min=0, help="Start sector of a partition, for fls.")
+    ] = None,
+    force: Annotated[bool, typer.Option("--force", help="Ignore an earlier result.")] = False,
+    as_json: JsonOption = False,
+) -> None:
+    """Run a tool on a file of a session, inside a sandbox."""
+    config = _load()
+    with _store(config) as store:
+        runner = Runner(config, store, ToolManager(config), _ask)
+        record, reused = runner.run(session_id, tool, operation, file, force, rules, offset)
+    folder = config.workspace / record.session_id / (record.output_dir or "")
+    if as_json:
+        _print_json(_run_dict(record) | {"reused": reused, "output": str(folder)})
+    else:
+        colour = "green" if record.status is ExecutionStatus.SUCCEEDED else "red"
+        note = " (earlier result; --force runs it again)" if reused else ""
+        out.print(f"[bold]{record.tool} {record.operation}[/] [{colour}]{record.status}[/]{note}")
+        if record.error:
+            out.print(safe(record.error), soft_wrap=True)
+        if record.result:
+            text = yaml.safe_dump(record.result, sort_keys=False, allow_unicode=True, width=1000)
+            lines = text.splitlines()
+            out.print(safe("\n".join(lines[:60])), soft_wrap=True)
+            if len(lines) > 60:
+                out.print(f"[yellow]...{len(lines) - 60} more lines (see --json)[/]")
+        out.print(f"Full output: {safe(folder)}", soft_wrap=True)
+    if record.status is not ExecutionStatus.SUCCEEDED:
+        raise typer.Exit(1)
+
+
+def _run_dict(record: Execution) -> dict[str, Any]:
     return {
+        "id": record.id,
+        "tool": record.tool,
+        "operation": record.operation,
+        "status": record.status,
+        "action": record.action,
+        "file": record.evidence_id,
+        "argv": record.argv,
+        "exit_code": record.exit_code,
+        "error": record.error,
+        "started_at": record.started_at and record.started_at.isoformat(),
+        "finished_at": record.finished_at and record.finished_at.isoformat(),
+        "result": record.result,
+    }
+
+
+def _file_dict(item: Evidence) -> dict[str, Any]:
+    return {
+        "number": item.id,
         "name": item.name,
         "file_type": item.file_type,
         "mime": item.mime,
@@ -207,14 +446,16 @@ def _file_dict(item: Item | Evidence) -> dict[str, Any]:
     }
 
 
-def _print_files(items: Sequence[Item | Evidence], limit: int = 40) -> None:
+def _print_files(items: Sequence[Evidence], limit: int = 40) -> None:
     if not items:
         return
-    table = Table("File", "Type", "Size", "Details", title=f"Files ({len(items)})")
+    table = Table("No.", "File", "Type", "Size", "Details", title=f"Files ({len(items)})")
     for item in items[:limit]:
         meta = {k: v for k, v in (item.meta or {}).items() if v not in (None, False, "", [])}
         details = ", ".join(k if v is True else f"{k}={v}" for k, v in meta.items())
-        table.add_row(safe(item.name), item.file_type, f"{item.size:,}", safe(details[:160]))
+        number = str(item.id)
+        size = f"{item.size:,}"
+        table.add_row(number, safe(item.name), item.file_type, size, safe(details[:160]))
     out.print(table)
     if len(items) > limit:
         out.print(f"...and {len(items) - limit} more files (see --json)")
@@ -298,6 +539,7 @@ def tools_show(tool_id: str, as_json: JsonOption = False) -> None:
     manager = ToolManager(_load())
     report: ToolReport = manager.check(manager.get(tool_id))
     data = report.as_dict()
+    data["operations"] = [f"{op.name} ({op.summary})" for op in operations_for(tool_id)]
     if as_json:
         _print_json(data)
         return
@@ -402,11 +644,13 @@ def sessions_show(session_id: str, as_json: JsonOption = False) -> None:
         record = store.get(session_id)
         events = store.audit_events(record.id)
         files = store.evidence(record.id)
+        runs = store.executions(record.id)
         classification = store.classification(record.id)
     data = _as_dict(record)
     if as_json:
         data["classification"] = classification
         data["files"] = [_file_dict(item) for item in files]
+        data["runs"] = [_run_dict(item) for item in runs]
         data["history"] = [
             {"time": e.created_at.isoformat(), "event": e.event, "detail": e.detail} for e in events
         ]
@@ -419,6 +663,10 @@ def sessions_show(session_id: str, as_json: JsonOption = False) -> None:
     _print_files(files)
     if classification:
         _print_classification(classification)
+    for item in runs:
+        out.print(
+            f"Run {item.id}: {item.tool} {item.operation} on file {item.evidence_id}: {item.status}"
+        )
     for entry in events:
         detail = safe(json.dumps(entry.detail)) if entry.detail else ""
         out.print(f"{entry.created_at:%Y-%m-%d %H:%M:%S}  {safe(entry.event)}  {detail}")

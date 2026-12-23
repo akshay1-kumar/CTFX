@@ -2,9 +2,10 @@
 
 CTF analysis and automation framework for Kali Linux. AI assistance is optional and off by default.
 
-**Status: 5.0.0.dev3, Phase 3 of 14.** CTFX takes in a challenge, identifies every file, suggests
-a category and tells you which security tools you have. **It does not run those tools on a
-challenge or solve anything yet**; that starts with the adapters in Phase 4.
+**Status: 5.0.0.dev4, in development.** CTFX takes in a challenge, identifies every file, suggests a
+category, runs 14 read-only tools in a sandbox, looks for flags and writes a report. The other 110
+tools it knows are only detected. See [docs/DEVELOPMENT_STATUS.md](docs/DEVELOPMENT_STATUS.md) for
+what is missing and [docs/ACCURACY_REPORT.md](docs/ACCURACY_REPORT.md) for how often it is right.
 
 ## Install
 
@@ -27,6 +28,13 @@ python3 -m venv .venv
 | `ctfx analyze --file FILE` | Identify a file or archive |
 | `ctfx analyze --dir DIRECTORY` | Identify everything in a directory |
 | `ctfx analyze --url URL [--fetch]` | Classify a URL; `--fetch` sends one GET request to it |
+| `ctfx analyze ... --mode full` | Also run the suitable tools without asking |
+| `ctfx analyze ... --mode semi` | The same, but ask before each tool |
+| `ctfx resume SESSION [--mode MODE] [--rules FILE]` | Analyse a session, or continue a stopped one |
+| `ctfx report SESSION [--format html] [-o FILE]` | Report in Markdown, HTML or JSON |
+| `ctfx verify SESSION finding NUMBER confirmed` | Record your verdict on a finding or flag |
+| `ctfx evaluate MANIFEST` | Measure CTFX against labelled challenges |
+| `ctfx run SESSION TOOL [--op NAME] [--file NUMBER]` | Run a tool on a file of a session |
 | `ctfx tools [--category NAME] [--missing] [--quick]` | List security tools and check them |
 | `ctfx tools show ID` | Check one tool and show its details |
 | `ctfx doctor [--json]` | Check CTFX's own setup; exits 1 if something is broken |
@@ -37,7 +45,8 @@ python3 -m venv .venv
 | `ctfx sessions [--limit N] [--json]` | List sessions |
 | `ctfx sessions show ID [--json]` | Show a session and its history |
 
-Exit codes: 0 success, 1 failure, 2 bad usage or configuration, 3 database, 4 not found, 5 bad input.
+Exit codes: 0 success, 1 failure, 2 bad usage or configuration, 3 database, 4 not found, 5 bad input,
+6 tool cannot run, 7 not approved.
 
 ## Identifying a challenge
 
@@ -96,6 +105,43 @@ tools:
     path: ~/.local/opt/angr-venv/bin/python
 ```
 
+## Automatic analysis
+
+```bash
+ctfx analyze --file capture.pcap --mode full
+ctfx report SESSION --format html -o report.html
+```
+
+Full mode only does what `permissions.yaml` already allows. Anything that needs approval is recorded
+and skipped, and it never waits for an answer. After an interruption, `ctfx resume` reuses the
+finished steps. Flags are looked for in the files and in the tool output, also through several
+layers of hex, base32, base64, base85, ROT13, reversal and one-byte XOR. Every flag is a
+**candidate**: CTFX never checks or submits one.
+
+## Running a tool
+
+```bash
+ctfx analyze --file ./vuln            # prints the session ID and file numbers
+ctfx run SESSION readelf
+ctfx run SESSION strings --op utf16 --file 3
+```
+
+Every run goes through the same steps, and callers cannot skip any of them:
+
+1. The file must still have the SHA-256 it was taken in with.
+2. The permission in `permissions.yaml` is applied. `approval` shows you the exact command and
+   asks; without a terminal the answer is no.
+3. The tool runs in a [bubblewrap](https://github.com/containers/bubblewrap) sandbox: no network,
+   the system read-only, your home folder hidden apart from places where programs are installed,
+   and no other processes visible. Only its own output folder is writable.
+4. Time, memory and output are limited by `execution` in `settings.yaml`.
+5. The command, decision, output and result are recorded; see `ctfx sessions show SESSION`.
+
+The same run on the same file returns the earlier result unless you add `--force`. If the sandbox
+does not work, CTFX refuses to run tools rather than running them unprotected; `sandbox: false`
+is the explicit way to accept that. The sandbox shares your kernel, so it is not a safe place for
+running malware, and other files your account can read outside the home folder stay readable.
+
 ## Configuration
 
 Later sources win:
@@ -146,6 +192,8 @@ ctfx/
   detection/       file signatures, metadata, archives, URLs, intake
   classification/  rules and scoring
   tool_manager/    tool catalogue, discovery, health checks
+    adapters/      how to call each tool and read its output
+  automation/      runner, approval, sandbox
   cli/             commands and doctor checks
 tests/
 ```
@@ -166,19 +214,4 @@ function to `MIGRATIONS`.
 
 ## Roadmap
 
-| Phase | Scope | State |
-|---|---|---|
-| 1 | Packaging, CLI, configuration, database | done |
-| 2 | Input handling and challenge detection | done |
-| 3 | Tool registry and discovery | done |
-| 4 | Security tool adapters | next |
-| 5 | Core analysis categories | |
-| 6 | Application integration manager | |
-| 7 | Burp Suite connector and extension | |
-| 8 | Wireshark/TShark connector | |
-| 9 | OWASP ZAP and Ghidra | |
-| 10 | Other application connectors | |
-| 11 | Semi-automatic and automatic engines | |
-| 12 | Optional AI layer | |
-| 13 | Correlation, flag detection, reports | |
-| 14 | Security audit and release | |
+See [docs/ROADMAP.md](docs/ROADMAP.md).

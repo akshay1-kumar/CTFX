@@ -165,6 +165,13 @@ class Execution(Base):
     exit_code: Mapped[int | None]
     started_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
     finished_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    # Since schema 3. Output is in ``output_dir``, relative to the session folder.
+    operation: Mapped[str] = mapped_column(String(64), default="", server_default="")
+    evidence_id: Mapped[int | None] = mapped_column(ForeignKey("evidence.id"))
+    cache_key: Mapped[str | None] = mapped_column(String(64), index=True)
+    output_dir: Mapped[str | None] = mapped_column(Text)
+    error: Mapped[str | None] = mapped_column(Text)
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSON)
 
 
 class _Claim:

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
+from ctfx.automation import sandbox
 from ctfx.config import AppConfig, load_config
 from ctfx.core.errors import CtfxError
 from ctfx.core.paths import AppPaths, ensure_private_dir
@@ -49,6 +50,7 @@ def run_checks(paths: AppPaths) -> list[Check]:
         _database(config.database),
         _disk(config.workspace),
         _libmagic(),
+        _sandbox(config),
         _tools(config),
     ]
 
@@ -57,6 +59,14 @@ def _python() -> Check:
     version = ".".join(map(str, sys.version_info[:3]))
     status = Status.OK if sys.version_info >= (3, 11) else Status.FAIL
     return Check("Python", status, version)
+
+
+def _sandbox(config: AppConfig) -> Check:
+    if not config.settings.execution.sandbox:
+        return Check("Sandbox", Status.WARN, "switched off in settings.yaml")
+    if not sandbox.available():
+        return Check("Sandbox", Status.FAIL, "not working; try `sudo apt install bubblewrap`")
+    return Check("Sandbox", Status.OK, "bubblewrap works")
 
 
 def _tools(config: AppConfig) -> Check:

@@ -7,8 +7,9 @@ import re
 from rich.console import Console
 from rich.markup import escape
 
-out = Console()
-err = Console(stderr=True)
+# emoji=False: otherwise a tag such as :Compression: in tool output becomes a picture.
+out = Console(emoji=False)
+err = Console(stderr=True, emoji=False)
 
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
 

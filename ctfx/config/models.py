@@ -62,6 +62,7 @@ class ExecutionLimits(StrictModel):
     max_parallel: Annotated[int, Field(gt=0, le=64)]
     max_memory_mb: Positive
     max_output_mb: Positive
+    sandbox: bool
 
 
 class FlagSettings(StrictModel):

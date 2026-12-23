@@ -66,7 +66,7 @@ def test_status_changes_are_checked_and_audited(store):
     store.set_status(record.id, SessionStatus.RUNNING)
     store.set_status(record.id, SessionStatus.COMPLETED)
     with pytest.raises(DatabaseError, match="cannot go from completed"):
-        store.set_status(record.id, SessionStatus.RUNNING)
+        store.set_status(record.id, SessionStatus.PAUSED)  # only a new analysis may follow
     assert store.get(record.id).status is SessionStatus.COMPLETED
     events = store.audit_events(record.id)
     assert [e.event for e in events] == ["session.created", "session.status", "session.status"]
@@ -179,6 +179,10 @@ CREATE TABLE evidence (id INTEGER NOT NULL PRIMARY KEY,
   session_id VARCHAR(32) NOT NULL REFERENCES sessions (id), kind VARCHAR(32) NOT NULL,
   path TEXT NOT NULL, sha256 VARCHAR(64) NOT NULL, size INTEGER NOT NULL,
   source VARCHAR(64) NOT NULL, created_at DATETIME NOT NULL);
+CREATE TABLE executions (id INTEGER NOT NULL PRIMARY KEY,
+  session_id VARCHAR(32) NOT NULL REFERENCES sessions (id), tool VARCHAR(64) NOT NULL,
+  argv JSON NOT NULL, action VARCHAR(32) NOT NULL, status VARCHAR(9) NOT NULL,
+  exit_code INTEGER, started_at DATETIME, finished_at DATETIME);
 INSERT INTO sessions VALUES ('s1', 'file', '/a', '', 'semi', 'created',
   '2026-12-22 00:00:00.000000', '2026-12-22 00:00:00.000000');
 INSERT INTO evidence VALUES (1, 's1', 'original', 'a', '%s', 1, 'user',
@@ -197,7 +201,8 @@ def test_upgrade_from_schema_1(tmp_path, database):
     row = store.evidence("s1")[0]
     assert (row.name, row.file_type, row.meta) == ("", None, None)
     assert store.classification("s1") is None
-    for table in ("evidence", "classifications"):
+    assert store.executions("s1") == []
+    for table in ("evidence", "classifications", "executions"):
         columns = []
         for db in (old, database):
             with db.engine.connect() as conn:

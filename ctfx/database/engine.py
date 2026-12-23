@@ -15,7 +15,7 @@ from ctfx.core.errors import DatabaseError
 from ctfx.core.paths import ensure_private_dir
 from ctfx.database.models import Base
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 def _add_identification(conn: Connection) -> None:
@@ -35,8 +35,24 @@ def _add_identification(conn: Connection) -> None:
         conn.exec_driver_sql(statement)
 
 
+def _add_execution_details(conn: Connection) -> None:
+    for statement in (
+        "ALTER TABLE executions ADD COLUMN operation VARCHAR(64) DEFAULT '' NOT NULL",
+        "ALTER TABLE executions ADD COLUMN evidence_id INTEGER REFERENCES evidence (id)",
+        "ALTER TABLE executions ADD COLUMN cache_key VARCHAR(64)",
+        "ALTER TABLE executions ADD COLUMN output_dir TEXT",
+        "ALTER TABLE executions ADD COLUMN error TEXT",
+        "ALTER TABLE executions ADD COLUMN result JSON",
+        "CREATE INDEX ix_executions_cache_key ON executions (cache_key)",
+    ):
+        conn.exec_driver_sql(statement)
+
+
 # MIGRATIONS[n] upgrades version n to n + 1. Never edit one that has been released.
-MIGRATIONS: dict[int, Callable[[Connection], None]] = {1: _add_identification}
+MIGRATIONS: dict[int, Callable[[Connection], None]] = {
+    1: _add_identification,
+    2: _add_execution_details,
+}
 
 _AUDIT_TRIGGERS = tuple(
     f"CREATE TRIGGER audit_log_no_{verb.lower()} BEFORE {verb} ON audit_log "

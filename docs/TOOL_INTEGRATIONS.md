@@ -1,0 +1,26 @@
+# Tool integrations
+
+"Verified" means the real tool was run on a sample with a known answer, inside the sandbox. All of
+them only read the file, use the `local_analysis` permission and have no network.
+
+| Tool | Operations | Verified with |
+|---|---|---|
+| file | identify | PNG, ELF, JPEG |
+| strings | ascii, utf16 | text in both encodings |
+| exiftool | metadata | PNG with trailing data, JPEG |
+| readelf | headers | four programs built with different protections |
+| binwalk | scan (never extracts) | PNG inside a data file |
+| foremost | carve | the same PNG, copied out intact |
+| pdfid | triage | PDF with JavaScript |
+| pdf-parser | stats, javascript | the same PDF |
+| yara | match, needs `--rules` | matching, changed, broken and unsafe rules |
+| sleuthkit | partitions (mmls), files (fls) | disk image with a deleted file |
+| zsteg | scan | message in the lowest bits of a PNG |
+| tshark | protocols, dns, http, http-objects, tls | captures made for the test, including a real TLS client greeting |
+| radare2 | info (rabin2) | program built with GCC, compared with readelf; one Windows program by hand |
+| openssl | public-key, private-key, certificate | keys made for the test; a locked key fails without waiting |
+
+14 of the 124 tools in the catalogue have an adapter. The other 110 are only detected.
+
+YARA rules are copied into the run folder before use. Compiled rules, `include` lines, special files
+and files over 5 MB are refused.

@@ -21,6 +21,7 @@ execution:
   max_parallel: 2
   max_memory_mb: 4096
   max_output_mb: 64
+  sandbox: true   # false runs tools without isolation; only for systems without bubblewrap
 
 # Prefixes recognised in the PREFIX{...} flag format.
 flags:

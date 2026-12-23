@@ -1,0 +1,435 @@
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+import samples
+from test_cli import run
+from test_tools import assert_gone
+
+from ctfx.automation import runner as runner_module
+from ctfx.automation import sandbox
+from ctfx.automation.approval import ApprovalRequest, decide, refuse
+from ctfx.automation.runner import Runner
+from ctfx.config import load_config
+from ctfx.config.models import ActionPermissions
+from ctfx.core.errors import DatabaseError, ExecutionError, NotApprovedError, NotFoundError
+from ctfx.database.models import Execution, ExecutionStatus
+from ctfx.detection.intake import IntakeManager
+from ctfx.tool_manager import ToolManager
+from ctfx.tool_manager.adapters import OPERATIONS, Operation, files, get_operation
+
+needs_sandbox = pytest.mark.skipif(not sandbox.available(), reason="bubblewrap does not work here")
+GUARDED = [name for name in ActionPermissions.model_fields if name != "local_analysis"]
+
+
+@pytest.fixture
+def setup(paths, store, tmp_path, monkeypatch):
+    """A session with one file, and a stand-in for the `file` program."""
+
+    def make(script="cat", ask=refuse, parse=lambda text: {"text": text}, action="local_analysis",
+             data=b"evidence", name="input.bin", **env):  # fmt: skip
+        folder = tmp_path / "fakebin"
+        folder.mkdir(exist_ok=True)
+        program = folder / "fake"
+        program.write_text(f'#!/bin/sh\n[ "$1" = --version ] && echo 1.2.3 && exit\n{script}\n')
+        program.chmod(0o755)
+        config = load_config(paths, {"CTFX__TOOLS__TOOLS__FILE__PATH": str(program)} | env)
+        operation = Operation("file", "fake", "", action, ("--",), parse)
+        monkeypatch.setattr(runner_module, "get_operation", lambda *_: operation)
+        source = tmp_path / name
+        source.write_bytes(data)
+        session = IntakeManager(config, store).file(source).session.id
+        return Runner(config, store, ToolManager(config), ask), session, config
+
+    return make
+
+
+# Approval
+
+
+def request(action):
+    return ApprovalRequest("t", "o", action, ("t",))
+
+
+def permissions(**changes):
+    base = dict.fromkeys(ActionPermissions.model_fields, "approval") | {"local_analysis": "auto"}
+    return ActionPermissions(**base | changes)
+
+
+def test_decisions():
+    yes, asked = (lambda r: asked.append(r) or True), []
+    assert decide(request("local_analysis"), permissions(), refuse) == "auto"
+    assert decide(request("local_analysis"), permissions(local_analysis="deny"), yes) == "denied"
+    assert decide(request("made_up"), permissions(), yes) == "denied" and asked == []
+    for action in GUARDED:
+        assert decide(request(action), permissions(), refuse) == "refused"
+        assert decide(request(action), permissions(), yes) == "approved"
+        assert decide(request(action), permissions(**{action: "deny"}), yes) == "denied"
+
+
+@pytest.mark.parametrize("answer", [None, "yes", 1, "no", [True]])
+def test_only_true_counts_as_approval(answer):
+    assert decide(request("privileged"), permissions(), lambda _: answer) == "refused"
+
+
+@needs_sandbox
+@pytest.mark.parametrize("action", GUARDED)
+def test_guarded_action_does_not_run_without_approval(setup, store, action):
+    runner, session, config = setup(action=action)
+    with pytest.raises(NotApprovedError):
+        runner.run(session, "file")
+    record = store.executions(session)[0]
+    assert record.status is ExecutionStatus.DENIED and record.started_at is None
+    assert not (config.workspace / session / "runs").exists()
+    assert store.audit_events(session)[-1].event == "permission.refused"
+
+
+@needs_sandbox
+def test_approved_run_shows_the_exact_command(setup, store):
+    seen = []
+    runner, session, config = setup(
+        "echo ok", ask=lambda r: seen.append(r) or True, action="intrusive"
+    )
+    record, _ = runner.run(session, "file")
+    assert record.status is ExecutionStatus.SUCCEEDED
+    assert list(seen[0].argv) == record.argv and seen[0].action == "intrusive"
+    assert record.argv[-1] == str(config.workspace / session / "original" / "input.bin")
+
+
+def test_unapproved_execution_cannot_be_started(store, setup):
+    _, session, _ = setup()
+    record = store.add_execution(
+        Execution(session_id=session, tool="t", argv=[], action="privileged"), "refused"
+    )
+    with pytest.raises(DatabaseError, match="not approved"):
+        store.start_execution(record.id, "x")
+
+
+# Sandbox
+
+
+@needs_sandbox
+def test_sandbox_isolation(setup, monkeypatch, tmp_path):
+    monkeypatch.setenv("OPENAI_API_KEY", "top-secret-value")
+    home = tmp_path / "home-folder"
+    (home / ".ssh").mkdir(parents=True)
+    (home / ".ssh" / "id_rsa").write_text("private")
+    (home / ".local" / "bin").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    runner, session, config = setup(
+        f"""
+        echo "home: $(ls -A {home}) ssh: $(cat {home}/.ssh/id_rsa 2>&1)"
+        echo "workspace: $(ls {tmp_path}/home 2>&1)"
+        echo "processes: $(ls /proc | grep -c '^[0-9]')"
+        echo gone > {home}/x
+        for f in /etc/ctfx-test /usr/ctfx-test "$2"; do (echo bad > $f) 2>/dev/null && echo "WROTE $f"; done
+        echo "input: $(cat "$2")"
+        echo made > result.txt
+        env
+        """
+    )
+    record, _ = runner.run(session, "file")
+    text = record.result["text"]
+    assert "home: .local ssh: cat:" in text and "WROTE" not in text
+    assert "No such file" in text.split("workspace:")[1].splitlines()[0]
+    assert int(text.split("processes: ")[1].split()[0]) < 10
+    assert "input: evidence" in text and "top-secret-value" not in text
+    assert not (home / "x").exists()  # it went to a temporary folder
+    folder = config.workspace / session / record.output_dir
+    assert (folder / "output" / "result.txt").read_text() == "made\n"
+    assert (config.workspace / session / "original" / "input.bin").read_bytes() == b"evidence"
+
+
+@needs_sandbox
+def test_sandbox_has_no_network(setup):
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        port = server.getsockname()[1]
+        code = f"import socket; socket.create_connection(('127.0.0.1', {port}), 3)"
+        script = f'/usr/bin/python3 -c "{code}" && echo connected'
+        runner, session, _ = setup(script)
+        assert runner.run(session, "file")[0].status is ExecutionStatus.FAILED
+        runner, session, _ = setup(script, CTFX__SETTINGS__EXECUTION__SANDBOX="false")
+        assert "connected" in runner.run(session, "file")[0].result["text"]
+
+
+@needs_sandbox
+def test_timeout_kills_everything(setup):
+    marker = f"3{os.getpid()}"  # an unusual duration, to recognise the process by
+    runner, session, _ = setup(
+        f"sleep {marker} & sleep {marker}", CTFX__SETTINGS__EXECUTION__TIMEOUT_SECONDS="1"
+    )
+    start = time.monotonic()
+    record, _ = runner.run(session, "file")
+    assert record.status is ExecutionStatus.TIMED_OUT and "1 s" in record.error
+    assert time.monotonic() - start < 10
+    time.sleep(0.3)
+    assert subprocess.run(["pgrep", "-f", f"sleep {marker}"], capture_output=True).stdout == b""
+
+
+@needs_sandbox
+@pytest.mark.parametrize(
+    "script",
+    ["yes", "yes > file", "i=0; while :; do i=$((i+1)); head -c 200000 /dev/zero > f$i; done"],
+)
+def test_output_limit(setup, script):
+    runner, session, config = setup(script, CTFX__SETTINGS__EXECUTION__MAX_OUTPUT_MB="2")
+    record, _ = runner.run(session, "file")
+    assert record.status is ExecutionStatus.FAILED and "2 MB" in record.error
+    folder = config.workspace / session / record.output_dir
+    assert sum(f.stat().st_size for f in folder.rglob("*") if f.is_file()) < 100_000_000
+
+
+@needs_sandbox
+def test_folders_in_memory_are_limited(setup, tmp_path, monkeypatch):
+    home = tmp_path / "home-folder"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    # Many files, since each one is limited by itself already.
+    script = f"""
+    for d in /dev/shm /tmp /run {home} /dev; do
+      for i in 1 2 3 4 5 6; do head -c 1500000 /dev/zero > $d/f$i; done 2>/dev/null
+      echo "$d $(cat $d/f? 2>/dev/null | wc -c)"
+    done"""
+    runner, session, _ = setup(script, CTFX__SETTINGS__EXECUTION__MAX_OUTPUT_MB="3")
+    sizes = dict(x.split() for x in runner.run(session, "file")[0].result["text"].splitlines())
+    assert len(sizes) == 5 and sizes["/dev"] == "0"
+    assert all(int(size) <= 3 * 1024 * 1024 for size in sizes.values())
+
+
+@needs_sandbox
+def test_memory_limit(setup):
+    script = "/usr/bin/python3 -c 'x = bytearray(900_000_000); print(len(x))'"
+    runner, session, _ = setup(script, CTFX__SETTINGS__EXECUTION__MAX_MEMORY_MB="500")
+    record, _ = runner.run(session, "file")
+    assert record.status is ExecutionStatus.FAILED and "MemoryError" in record.error
+
+
+def test_no_silent_fallback_without_sandbox(setup, store, monkeypatch):
+    monkeypatch.setattr(sandbox, "available", lambda: False)
+    runner, session, _ = setup()
+    with pytest.raises(ExecutionError, match="sandbox"):
+        runner.run(session, "file")
+    assert store.executions(session) == []
+
+
+def test_unsandboxed_run_kills_children(setup, tmp_path):
+    pid = tmp_path / "pid"
+    runner, session, _ = setup(
+        f"sleep 300 & echo $! > {pid}", CTFX__SETTINGS__EXECUTION__SANDBOX="false"
+    )
+    assert runner.run(session, "file")[0].status is ExecutionStatus.SUCCEEDED
+    assert_gone(int(pid.read_text()))
+
+
+# Runner
+
+
+@needs_sandbox
+def test_result_is_stored_and_reused(setup, store):
+    runner, session, _ = setup("date +%N")
+    first, reused = runner.run(session, "file")
+    assert not reused and first.exit_code == 0 and first.finished_at >= first.started_at
+    second, reused = runner.run(session, "file")
+    assert reused and second.id == first.id
+    third, reused = runner.run(session, "file", force=True)
+    assert not reused and third.id != first.id
+    assert len(store.executions(session)) == 2
+
+
+@needs_sandbox
+def test_failures_are_recorded_and_not_reused(setup, store):
+    runner, session, _ = setup("echo first >&2; echo 'bad header' >&2; exit 3")
+    for _ in range(2):
+        record, reused = runner.run(session, "file")
+        assert not reused
+        assert (record.status, record.exit_code, record.error) == ("failed", 3, "bad header")
+
+
+@needs_sandbox
+def test_unparsable_output(setup):
+    runner, session, _ = setup("echo '['", parse=json.loads)
+    record, _ = runner.run(session, "file")
+    assert record.status is ExecutionStatus.FAILED and "not understood" in record.error
+
+
+@needs_sandbox
+@pytest.mark.parametrize("name", ["-rf", "$(touch pwned)", "a b;id", "--version", "é\n"])
+def test_hostile_file_names(setup, name):
+    runner, session, _ = setup('[ $# = 2 ] && cat "$2"', name=name)
+    record, _ = runner.run(session, "file")
+    assert record.result == {"text": "evidence"}
+
+
+@needs_sandbox
+def test_interrupt_is_recorded(setup, store, monkeypatch):
+    started = []
+
+    def interrupted(process, *_):
+        started.append(process.pid)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(sandbox, "_wait", interrupted)
+    runner, session, _ = setup("sleep 300")
+    with pytest.raises(KeyboardInterrupt):
+        runner.run(session, "file")
+    assert store.executions(session)[0].status is ExecutionStatus.CANCELLED
+    assert_gone(started[0])
+
+
+def test_changed_evidence_is_refused(setup, tmp_path):
+    runner, session, config = setup()
+    copy = config.workspace / session / "original" / "input.bin"
+    copy.chmod(0o600)
+    copy.write_bytes(b"tampered")
+    with pytest.raises(ExecutionError, match="has changed"):
+        runner.run(session, "file")
+    copy.unlink()
+    copy.symlink_to(tmp_path / "input.bin")  # the same content, but outside the workspace
+    with pytest.raises(ExecutionError, match="missing"):
+        runner.run(session, "file")
+    copy.unlink()
+    with pytest.raises(ExecutionError, match="missing"):
+        runner.run(session, "file")
+
+
+def test_unusable_tool_and_wrong_file(setup, paths, store):
+    runner, session, _ = setup()
+    with pytest.raises(NotFoundError, match="no file number"):
+        runner.run(session, "file", evidence_id=999)
+    with pytest.raises(NotFoundError, match="No session"):
+        runner.run("nope", "file")
+    broken = load_config(paths, {"CTFX__TOOLS__TOOLS__FILE__PATH": "/nonexistent"})
+    with pytest.raises(ExecutionError, match="MISSING"):
+        Runner(broken, store, ToolManager(broken)).run(session, "file")
+
+
+# Adapters
+
+
+def test_operations_are_well_formed():
+    assert len({(op.tool, op.name) for op in OPERATIONS}) == len(OPERATIONS)
+    catalog = ToolManager.__init__.__globals__["load_catalog"]()
+    for op in OPERATIONS:
+        assert op.tool in catalog and op.action in ActionPermissions.model_fields
+        rules = "/r" if op.needs_rules else None
+        assert op.arguments("/x", rules)[-1] == "/x"
+    assert get_operation("strings").name == "ascii"
+    with pytest.raises(NotFoundError, match="choose from"):
+        get_operation("strings", "nope")
+    with pytest.raises(NotFoundError, match="cannot run"):
+        get_operation("nmap")
+
+
+def test_strings_parser():
+    text = "     a1 short text\n    1ff see https://a.example/x?y=1 now\n"
+    result = files.parse_strings(text)
+    assert result["count"] == 2 and result["urls"] == ["https://a.example/x?y=1"]
+    assert result["longest"][0] == {"offset": 0x1FF, "text": "see https://a.example/x?y=1 now"}
+    many = "".join(f"{i:7x} {'a' * (i % 50 + 6)}\n" for i in range(5000))
+    assert files.parse_strings(many)["count"] == 5000
+
+
+def test_exiftool_parser():
+    text = json.dumps(
+        [{"SourceFile": "/w", "System:FileName": "x", "GPS:Lat": "1", "ExifTool:Warning": "odd"}]
+    )
+    assert files.parse_exiftool(text) == {"tags": {"GPS:Lat": "1"}, "warnings": ["odd"]}
+
+
+@pytest.mark.parametrize("parser", [files.parse_file, files.parse_exiftool, files.parse_readelf])
+def test_parsers_reject_empty_output(parser):
+    with pytest.raises((ValueError, json.JSONDecodeError)):
+        parser("")
+
+
+@pytest.fixture
+def real(paths, store, tmp_path):
+    """Run the real tool on a file."""
+
+    def go(data, tool, operation=None):
+        if not shutil.which(tool):
+            pytest.skip(f"{tool} is not installed")
+        config = load_config(paths, {})
+        (tmp_path / "sample").write_bytes(data)
+        session = IntakeManager(config, store).file(tmp_path / "sample").session.id
+        record, _ = Runner(config, store, ToolManager(config)).run(session, tool, operation)
+        assert record.status is ExecutionStatus.SUCCEEDED, record.error
+        return record.result
+
+    return go
+
+
+@needs_sandbox
+def test_real_file_strings_and_exiftool(real):
+    assert "PNG image data, 1 x 1" in real(samples.png(), "file")["description"]
+    text = b"\0\0http://a.example/flag\0\0\0" + "wide text here".encode("utf-16-le") + b"\0\0"
+    assert real(text, "strings")["urls"] == ["http://a.example/flag"]
+    assert real(text, "strings", "utf16")["longest"][0]["text"] == "wide text here"
+    result = real(samples.png(b"extra"), "exiftool")
+    assert result["tags"]["PNG:ImageWidth"] == 1 and "Trailer" in result["warnings"][0]
+    assert not any(
+        "System" in key or "/home" in str(value) for key, value in result["tags"].items()
+    )
+
+
+@needs_sandbox
+@pytest.mark.skipif(not shutil.which("gcc"), reason="needs gcc")
+@pytest.mark.parametrize(
+    ("flags", "expected"),
+    [
+        (["-fstack-protector-all", "-pie", "-fPIE", "-Wl,-z,relro,-z,now"],
+         {"pie": True, "nx": True, "relro": "full", "canary": True, "type": "DYN"}),
+        (["-fno-stack-protector", "-no-pie", "-z", "execstack", "-Wl,-z,norelro"],
+         {"pie": False, "nx": False, "relro": "none", "canary": False, "type": "EXEC"}),
+        (["-fno-stack-protector", "-no-pie", "-Wl,-z,relro,-z,lazy", "-Wl,-rpath,/opt/x"],
+         {"pie": False, "nx": True, "relro": "partial", "canary": False, "library_path": ["/opt/x"]}),
+        (["-static", "-no-pie"], {"pie": False, "canary": None, "libraries": [], "interpreter": None}),
+    ],
+)  # fmt: skip
+def test_real_readelf_reports_how_the_program_was_built(real, tmp_path, flags, expected):
+    source = tmp_path / "a.c"
+    source.write_text(
+        "#include <stdio.h>\nint main(int c, char **v) { char b[9]; return puts(v[0]) + b[c]; }"
+    )
+    built = subprocess.run(["gcc", *flags, "-w", "-o", tmp_path / "a", source], capture_output=True)
+    if built.returncode:
+        pytest.skip(f"gcc cannot build this: {built.stderr[-200:]!r}")
+    result = real((tmp_path / "a").read_bytes(), "readelf")
+    assert {key: result[key] for key in expected} == expected
+    if result["libraries"]:
+        assert "puts" in result["imports"] and all(
+            name.strip(":0123456789") for name in result["imports"]
+        )
+
+
+# Commands
+
+
+@needs_sandbox
+def test_cli_run(tmp_path, write_config):
+    (tmp_path / "x").write_bytes(samples.png())
+    session = json.loads(run("analyze", "--file", str(tmp_path / "x"), "--json").output)
+    number = session["files"][0]["number"]
+    data = json.loads(run("run", session["session"], "file", "--json").output)
+    assert data["status"] == "succeeded" and data["file"] == number and not data["reused"]
+    assert Path(data["output"], "stdout").read_text().startswith("PNG")
+    assert "earlier result" in run("run", session["session"], "file", "-f", str(number)).output
+    assert "needs elf" in run("run", session["session"], "readelf", code=6).output
+    shown = run("sessions", "show", session["session"]).output
+    assert "file identify" in shown and "permission.auto" in shown
+    assert "utf16" in run("tools", "show", "strings").output
+    write_config("permissions", "actions:\n  local_analysis: approval\n")
+    # The test runner has no terminal, so nobody can approve.
+    assert "not approved" in run("run", session["session"], "strings", code=7).output
+
+
+def test_cli_does_not_turn_output_into_emoji():
+    code = "from ctfx.cli.console import out, safe; out.print(safe('IFD0:Compression: :skull:'))"
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert result.stdout == "IFD0:Compression: :skull:\n"
