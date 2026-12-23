@@ -5,7 +5,7 @@ just before its flag detection fix and not repeated.
 
 | Check | Result |
 |---|---|
-| Python 3.14 | 442 passed |
+| Python 3.14 | 445 passed |
 | ruff, mypy | no problems |
 | Python 3.12, 3.11 | 405 passed on each, none skipped |
 | Coverage (3.14) | 96% |

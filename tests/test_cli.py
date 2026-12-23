@@ -104,3 +104,24 @@ def test_entry_points(command):
         [sys.executable, *command, "--version"], cwd=ROOT, capture_output=True, text=True
     )
     assert result.stdout.strip() == f"ctfx {__version__}", result.stderr
+
+
+def test_template_command_generates_a_pwntools_skeleton(paths, store, tmp_path):
+    import samples
+
+    from ctfx.config import load_config
+    from ctfx.detection.intake import IntakeManager
+
+    binary = tmp_path / "vuln"
+    binary.write_bytes(samples.elf(imports=("gets", "printf"), extra=b"__stack_chk_fail"))
+    session = IntakeManager(load_config(paths, {}), store).file(binary).session.id
+
+    output = run("template", session).output
+    assert output.startswith("#!/usr/bin/env python3")
+    assert "exe = context.binary = ELF('vuln')" in output
+    assert "context.arch = 'amd64'" in output and "gets()" in output
+
+    destination = tmp_path / "exploit.py"
+    run("template", session, "--host", "10.0.0.1", "--port", "4000", "-o", str(destination))
+    written = destination.read_text()
+    assert "HOST, PORT = '10.0.0.1', 4000" in written and os.access(destination, os.X_OK)

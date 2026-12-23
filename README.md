@@ -173,6 +173,25 @@ to John only as the value of its `--format` option, so it cannot turn into anoth
 is yours to choose; start it yourself with `ctfx run`. Cracked passwords are candidates, like flags:
 CTFX never submits them.
 
+## Exploit scaffolding
+
+For an ELF, CTFX already finds ROP gadgets (`ctfx run SESSION ropgadget gadgets`) and libc
+one-gadgets (`ctfx run SESSION one_gadget magic`). It can also write a pwntools exploit skeleton
+from the properties it detected when the file was taken in:
+
+```bash
+ctfx template SESSION                              # print the script
+ctfx template SESSION --host chall.ctf --port 1337 # with a remote stub
+ctfx template SESSION -o exploit.py --libc ./libc.so.6
+```
+
+The script is a starting point, not a finished exploit: it sets `context.binary` and
+`context.arch`, records the protections (NX, canary, PIE) as comments, gives a `start()` helper
+(local, `REMOTE`, or under `gdb`), a cyclic-pattern `OFFSET` finder, and a `flat()` payload stub,
+and lists leads drawn from the binary's risky imports (for example a `gets` overflow or a `printf`
+format string). It reads only the stored metadata, so it runs nothing and does not need the binary
+present or pwntools installed. The vulnerability and the payload are yours to fill in.
+
 ## Running a tool
 
 ```bash

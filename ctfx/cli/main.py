@@ -41,6 +41,7 @@ from ctfx.database.models import (
 from ctfx.detection.intake import IntakeManager
 from ctfx.evaluation import evaluate, load_manifest
 from ctfx.reports import collect, render
+from ctfx.scaffold import pwntools_template
 from ctfx.tool_manager import ToolManager, ToolReport, ToolStatus
 from ctfx.tool_manager.adapters import operations_for
 
@@ -434,6 +435,59 @@ def run_tool(
         out.print(f"Full output: {safe(folder)}", soft_wrap=True)
     if record.status is not ExecutionStatus.SUCCEEDED:
         raise typer.Exit(1)
+
+
+@app.command("template")
+def template(
+    session_id: Annotated[str, typer.Argument(help="Session, or the beginning of its ID.")],
+    file: Annotated[
+        int | None, typer.Option("--file", "-f", help="File number of the ELF.")
+    ] = None,
+    host: Annotated[
+        str | None, typer.Option("--host", help="Remote host, for the REMOTE stub.")
+    ] = None,
+    port: Annotated[
+        int | None, typer.Option("--port", min=1, max=65535, help="Remote port.")
+    ] = None,
+    libc: Annotated[
+        str | None, typer.Option("--libc", help="Path to a libc to load as well.")
+    ] = None,
+    output: Annotated[
+        Path | None, typer.Option("--output", "-o", help="Write here, else stdout.")
+    ] = None,
+) -> None:
+    """Generate a pwntools exploit skeleton from an ELF's detected properties."""
+    with _store(_load()) as store:
+        session = store.get(session_id)
+        files = store.evidence(session.id)
+    if file is not None:
+        chosen = next((item for item in files if item.id == file), None)
+        if chosen is None:
+            raise typer.BadParameter(f"session {session.id} has no file number {file}")
+        if chosen.file_type != "elf":
+            raise typer.BadParameter(f"file {file} is {chosen.file_type}, not an elf")
+    else:
+        elves = [item for item in files if item.file_type == "elf"]
+        if not elves:
+            raise typer.BadParameter("the session has no ELF; add one or pass --file")
+        if len(elves) > 1:
+            numbers = ", ".join(str(item.id) for item in elves)
+            raise typer.BadParameter(f"several ELFs ({numbers}); choose one with --file")
+        chosen = elves[0]
+    script = pwntools_template(
+        chosen.meta or {},
+        chosen.name or f"file{chosen.id}",
+        host=host,
+        port=port,
+        libc=libc,
+        stored_path=str(_load().workspace / session.id / chosen.path),
+    )
+    if output is not None:
+        output.write_text(script)
+        output.chmod(0o755)
+        out.print(f"Wrote {safe(output)}")
+    else:
+        typer.echo(script)
 
 
 def _run_dict(record: Execution) -> dict[str, Any]:

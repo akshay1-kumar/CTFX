@@ -17,6 +17,7 @@ import samples
 from test_cli import run
 from test_tools import assert_gone
 
+from ctfx import scaffold
 from ctfx.automation import runner as runner_module
 from ctfx.automation import sandbox
 from ctfx.automation.approval import ApprovalRequest, decide, refuse
@@ -660,6 +661,40 @@ def test_sqlmap_parser():
     assert result["injectable"] and result["parameters"] == ["id (GET)"]
     assert result["techniques"] == ["boolean-based blind", "time-based blind"]
     assert result["dbms"] == "MySQL"
+
+
+# Exploit scaffolding (pwntools template, generated from recorded ELF metadata)
+
+
+def test_pwntools_template_tailors_to_the_binary():
+    meta = {
+        "bits": 64,
+        "machine": "x86-64",
+        "elf_type": "shared or PIE",
+        "dynamic": True,
+        "nx": True,
+        "canary": False,
+        "risky_imports": ["gets", "printf"],
+    }
+    script = scaffold.pwntools_template(meta, "vuln", host="1.2.3.4", port=1337)
+    assert script.startswith("#!/usr/bin/env python3")
+    assert "from pwn import *" in script
+    assert "exe = context.binary = ELF('vuln')" in script
+    assert "context.arch = 'amd64'" in script
+    assert "HOST, PORT = '1.2.3.4', 1337" in script
+    assert "gets()" in script and "ROP(exe)" in script  # overflow + NX hints
+    assert "PIE" in script and "randomised" in script
+    assert "io.interactive()" in script and "cyclic_find" in script
+
+
+def test_pwntools_template_notes_missing_nx_and_canary():
+    meta = {"bits": 32, "machine": "x86", "nx": False, "canary": True, "risky_imports": []}
+    script = scaffold.pwntools_template(meta, "chall", libc="./libc.so.6")
+    assert "context.arch = 'i386'" in script
+    assert "libc = ELF('./libc.so.6')" in script
+    assert "stack is executable" in script  # no NX
+    assert "canary" in script.lower()
+    assert "HOST, PORT = '127.0.0.1', 1337" in script  # defaults when none given
 
 
 @needs_sandbox
