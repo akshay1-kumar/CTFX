@@ -17,10 +17,12 @@ from typing import Any
 from ctfx.automation import sandbox
 from ctfx.automation.approval import ApprovalRequest, Approver, decide, refuse
 from ctfx.config import AppConfig
+from ctfx.config.models import is_loopback
 from ctfx.core.errors import ExecutionError, NotApprovedError, NotFoundError
 from ctfx.core.paths import ensure_private_dir
 from ctfx.database import SessionStore
-from ctfx.database.models import Evidence, Execution, ExecutionStatus
+from ctfx.database.models import AnalysisSession, Evidence, Execution, ExecutionStatus, TargetKind
+from ctfx.detection.urls import parse_url
 from ctfx.tool_manager import ToolManager, ToolReport, ToolStatus
 from ctfx.tool_manager.adapters import Operation, get_operation
 
@@ -57,14 +59,23 @@ class Runner:
         """Run an operation on one file. The flag says whether an earlier result was reused."""
         op = get_operation(tool, operation)
         report = self._report(tool)
-        session_id = self._store.get(session_id).id
-        evidence = self._choose(session_id, evidence_id, op)
-        source = self._verified(session_id, evidence)
+        session = self._store.get(session_id)
+        session_id = session.id
         word = _check_wordlist(wordlist) if wordlist else None
         extra = _Extra(_check_rules(rules) if rules else None, offset, word, variant)
         program = self._program(op, report)
+        url: str | None = None
+        evidence: Evidence | None = None
+        source: Path | None = None
+        if op.targets_url:
+            url = self._url_target(op, session)
+            source_value = url
+        else:
+            evidence = self._choose(session_id, evidence_id, op)
+            source = self._verified(session_id, evidence)
+            source_value = str(source)
         try:
-            argv = [program, *extra.arguments(op, str(source))]
+            argv = [program, *extra.arguments(op, source_value)]
         except ValueError as exc:
             raise ExecutionError(f"{tool} {op.name}: {exc}") from None
         limits = self._limits(tool)
@@ -74,7 +85,7 @@ class Runner:
                 "execution.sandbox to false in settings.yaml to run tools unprotected"
             )
 
-        key = _cache_key(op, report, evidence, extra)
+        key = _cache_key(op, report, evidence, url, extra)
         if not force and (earlier := self._store.find_execution(session_id, key)):
             return earlier, True
 
@@ -83,7 +94,7 @@ class Runner:
         record = self._store.add_execution(
             Execution(
                 session_id=session_id, tool=tool, operation=op.name, argv=argv, action=op.action,
-                evidence_id=evidence.id, cache_key=key,
+                evidence_id=evidence.id if evidence else None, cache_key=key,
             ),
             decision,
         )  # fmt: skip
@@ -94,16 +105,32 @@ class Runner:
                 else f"{op.action} was not approved"
             )
             raise NotApprovedError(f"{tool} {op.name} was not run: {reason}")
-        return self._execute(record, op, program, source, limits, extra), False
+        return self._execute(record, op, program, source, limits, extra, url), False
+
+    def _url_target(self, op: Operation, session: AnalysisSession) -> str:
+        """The session's URL, if its host is allowed. This, not the sandbox, bounds the target."""
+        if session.target_kind is not TargetKind.URL:
+            raise ExecutionError(
+                f"{op.tool} {op.name} needs a URL session; this one targets a "
+                f"{session.target_kind.value}. Start one with `ctfx analyze --url`"
+            )
+        parsed = parse_url(session.target)
+        if not self._config.integrations.gateway.allow_remote and not is_loopback(parsed.host):
+            raise ExecutionError(
+                f"{parsed.host} is not a loopback address; set integrations.gateway.allow_remote "
+                "to true to run against a remote target"
+            )
+        return parsed.display.rstrip("/")  # so a tool can append /FUZZ or a path cleanly
 
     def _execute(
         self,
         record: Execution,
         op: Operation,
         program: str,
-        source: Path,
+        source: Path | None,
         limits: sandbox.Limits,
         extra: _Extra,
+        url: str | None = None,
     ) -> Execution:
         root = self._config.workspace / record.session_id
         folder = ensure_private_dir(root / "runs" / str(record.id))
@@ -113,14 +140,21 @@ class Runner:
         shown = sandbox.RULES if protected else str(rules)
         word = extra.wordlist[0] if extra.wordlist is not None else None
         shown_word = sandbox.WORDLIST if protected else (str(word) if word else None)
-        argv = [
-            program,
-            *extra.arguments(op, sandbox.INPUT if protected else str(source), shown, shown_word),
-        ]
+        # A URL target is the same string in or out of the sandbox; a file is mounted at INPUT.
+        src = url if url is not None else (sandbox.INPUT if protected else str(source))
+        argv = [program, *extra.arguments(op, src, shown, shown_word)]
         self._store.start_execution(record.id, str(folder.relative_to(root)))
         try:
             outcome = sandbox.execute(
-                argv, source, folder, limits, self._tools.search_path, protected, rules, word
+                argv,
+                source,
+                folder,
+                limits,
+                self._tools.search_path,
+                protected,
+                rules,
+                word,
+                network=op.targets_url,
             )
         except BaseException as exc:
             stopped = isinstance(exc, KeyboardInterrupt)
@@ -308,10 +342,12 @@ def _means_empty(op: Operation, folder: Path) -> bool:
     return _last_line(folder / "stderr") in op.empty_errors
 
 
-def _cache_key(op: Operation, report: ToolReport, evidence: Evidence, extra: _Extra) -> str:
+def _cache_key(
+    op: Operation, report: ToolReport, evidence: Evidence | None, url: str | None, extra: _Extra
+) -> str:
     parts = [
         op.tool, op.name, [str(arg) for arg in op.args], report.path, report.version,
-        evidence.sha256, extra.digest(), extra.offset, extra.variant,
+        evidence.sha256 if evidence else url, extra.digest(), extra.offset, extra.variant,
         extra.wordlist[1] if extra.wordlist else None,
     ]  # fmt: skip
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()

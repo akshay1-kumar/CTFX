@@ -65,6 +65,7 @@ class Operation:
     needs_rules: bool = False
     takes_offset: bool = False
     saves_files: bool = False  # into the output folder of the run
+    targets_url: bool = False  # runs against the session's URL, with network, instead of a file
     empty_errors: tuple[str, ...] = ()  # messages that mean "nothing found", not "failed"
 
     def _slots(self, kind: str) -> bool:

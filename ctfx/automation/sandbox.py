@@ -52,11 +52,12 @@ def available() -> bool:
 
 def _wrap(
     program: Path,
-    source: Path,
+    source: Path | None,
     output: Path,
     scratch_mb: int,
     rules: Path | None,
     wordlist: Path | None = None,
+    network: bool = False,
 ) -> list[str]:
     home = Path.home()
     command = [BWRAP, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
@@ -76,21 +77,26 @@ def _wrap(
         command += ["--ro-bind", str(rules), RULES]
     if wordlist:
         command += ["--ro-bind", str(wordlist), WORDLIST]
+    if source is not None:
+        command += ["--ro-bind", str(source), INPUT]
+    # Everything is unshared; network tools (against a URL target) get the network back only.
+    net = ["--share-net"] if network else []
     return [
-        *command, "--ro-bind", str(source), INPUT, "--bind", str(output), OUTPUT,
-        "--chdir", OUTPUT, "--unshare-all", "--die-with-parent", "--new-session", "--",
+        *command, "--bind", str(output), OUTPUT,
+        "--chdir", OUTPUT, "--unshare-all", *net, "--die-with-parent", "--new-session", "--",
     ]  # fmt: skip
 
 
 def execute(
     argv: list[str],
-    source: Path,
+    source: Path | None,
     folder: Path,
     limits: Limits,
     search_path: str,
     sandbox: bool,
     rules: Path | None = None,
     wordlist: Path | None = None,
+    network: bool = False,
 ) -> Outcome:
     """Run ``argv``, writing ``stdout``, ``stderr`` and ``output/`` in ``folder``."""
     output = folder / "output"
@@ -100,7 +106,10 @@ def execute(
         "--", *argv,
     ]  # fmt: skip
     command = (
-        [*_wrap(Path(argv[0]), source, output, limits.output_mb, rules, wordlist), *bounded]
+        [
+            *_wrap(Path(argv[0]), source, output, limits.output_mb, rules, wordlist, network),
+            *bounded,
+        ]
         if sandbox
         else bounded
     )

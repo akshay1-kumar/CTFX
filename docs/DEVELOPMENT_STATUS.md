@@ -5,9 +5,10 @@ Updated 2026-12-23. All work up to `18d1ad7` is committed on `main`.
 - **Last completed:** third adapter group (radare2, openssl), automatic and semi-automatic modes, flag detection,
   reports, recovery, evaluation, platform validation. Then a fix: flags under several encodings are
   now also found inside other text. Then exploit scaffolding began: ROP gadget search
-  (ROPgadget, run automatically after readelf on an ELF) and libc one-gadgets (one_gadget, by hand). Then password cracking with John, and Volatility 3 memory plugins (both by hand).
+  (ROPgadget, run automatically after readelf on an ELF) and libc one-gadgets (one_gadget, by hand). Then password cracking with John, Volatility 3 memory plugins, and the first web tools (whatweb,
+  ffuf) against a URL target over the network, behind approval (all by hand).
 - **In progress:** nothing half-finished.
-- **Tests:** 431 passed, 0 failed on Python 3.14. See [TEST_RESULTS.md](TEST_RESULTS.md).
+- **Tests:** 439 passed, 0 failed on Python 3.14. See [TEST_RESULTS.md](TEST_RESULTS.md).
 - **New code:** `ctfx/automation`, `ctfx/evidence`, `ctfx/evaluation`, `ctfx/flag_detector`,
   `ctfx/reports`, `ctfx/tool_manager/adapters`, `ctfx/detection/encodings.py`.
 

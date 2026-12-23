@@ -14,6 +14,7 @@ A self-review on 2026-12-23, not an independent audit.
 | Reports are safe to open | HTML, Markdown and terminal codes in names and findings |
 | Slow input | 16 MB of hostile text scans in under 2 seconds |
 | AI output cannot be confirmed as a finding | database check |
+| Network is shared only for URL-target tools, and only to an allowed host | loopback checked before the run; remote needs allow_remote; action needs approval |
 
 ## Known limits
 

@@ -1,7 +1,8 @@
 # Tool integrations
 
 "Verified" means the real tool was run on a sample with a known answer, inside the sandbox. All of
-them only read the file, use the `local_analysis` permission and have no network.
+all but the two web tools only read the file, use the `local_analysis` permission and have no
+network; `whatweb` and `ffuf` act on a URL over the network and ask for approval.
 
 | Tool | Operations | Verified with |
 |---|---|---|
@@ -22,9 +23,11 @@ them only read the file, use the `local_analysis` permission and have no network
 | one_gadget | magic | parser checked on recorded output; needs a libc to run |
 | john | crack | a known MD5 recovered from a small wordlist, in the sandbox |
 | volatility3 | run (needs --plugin) | argument order and JSON parser checked; clean failure confirmed in the sandbox; not run on a real image |
+| whatweb | identify | server, title and technologies read from a local test server |
+| ffuf | discover (needs --wordlist) | known paths found on a local test server; missing ones not reported |
 | openssl | public-key, private-key, certificate | keys made for the test; a locked key fails without waiting |
 
-18 of the 124 tools in the catalogue have an adapter. The other 106 are only detected.
+20 of the 124 tools in the catalogue have an adapter. The other 104 are only detected.
 
 YARA rules are copied into the run folder before use. Compiled rules, `include` lines, special files
 and files over 5 MB are refused.

@@ -1,10 +1,14 @@
+import contextlib
+import functools
 import hashlib
+import http.server
 import json
 import os
 import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -31,6 +35,7 @@ from ctfx.tool_manager.adapters import (
     files,
     get_operation,
     memory,
+    web,
 )
 
 needs_sandbox = pytest.mark.skipif(not sandbox.available(), reason="bubblewrap does not work here")
@@ -330,8 +335,8 @@ def test_operations_are_well_formed():
         wordlist = "/w" if op.needs_wordlist else None
         variant = "raw-md5" if op.takes_variant else None
         argv = op.arguments("/x", rules, wordlist=wordlist, variant=variant)
-        # The evidence is always present as a value we control, last or filled into a source slot.
-        assert "/x" in argv and (argv[-1] == "/x" or op._slots("source"))
+        # The evidence is always present as a value we control: last, or inside a source slot.
+        assert any("/x" in arg for arg in argv) and (argv[-1] == "/x" or op._slots("source"))
     assert get_operation("strings").name == "ascii"
     with pytest.raises(NotFoundError, match="choose from"):
         get_operation("strings", "nope")
@@ -557,6 +562,117 @@ def test_real_readelf_reports_how_the_program_was_built(real, tmp_path, flags, e
         assert "puts" in result["imports"] and all(
             name.strip(":0123456789") for name in result["imports"]
         )
+
+
+# Web tools (against a URL target)
+
+
+@contextlib.contextmanager
+def _http_server(directory):
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+    handler = functools.partial(Quiet, directory=str(directory))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server.server_address[1]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_whatweb_parser():
+    text = (
+        '[{"target":"http://h/","http_status":200,"plugins":'
+        '{"HTTPServer":{"string":["nginx"]},"Title":{"string":["Portal"]},'
+        '"Country":{"string":["ZZ"]}}}]'
+    )
+    result = web.parse_whatweb(text)
+    assert result["status"] == 200 and result["server"] == "nginx" and result["title"] == "Portal"
+    assert result["technologies"] == ["Country", "HTTPServer", "Title"]
+    with pytest.raises((ValueError, json.JSONDecodeError)):
+        web.parse_whatweb("")
+
+
+def test_ffuf_parser():
+    assert web.parse_ffuf("secret.html\n\nindex.html\n")["found"] == [
+        {"path": "secret.html"},
+        {"path": "index.html"},
+    ]
+    assert web.parse_ffuf("")["found"] == []  # found nothing, not a failure
+
+
+def test_web_commands_place_the_url_as_a_value():
+    assert get_operation("whatweb").arguments("http://h/") == [
+        "--log-json=-",
+        "--max-threads=4",
+        "http://h/",
+    ]
+    ffuf = get_operation("ffuf").arguments("http://h", wordlist="/w")
+    assert ffuf[:4] == ["-u", "http://h/FUZZ", "-w", "/w"] and "-s" in ffuf
+
+
+@pytest.mark.skipif(not shutil.which("whatweb"), reason="needs whatweb")
+def test_web_tool_needs_a_url_session(paths, store, tmp_path):
+    (tmp_path / "f.bin").write_bytes(b"data")
+    config = load_config(paths, {})
+    session = IntakeManager(config, store).file(tmp_path / "f.bin").session.id
+    runner = Runner(config, store, ToolManager(config), lambda _: True)
+    with pytest.raises(ExecutionError, match="needs a URL session"):
+        runner.run(session, "whatweb")
+
+
+@pytest.mark.skipif(not shutil.which("whatweb"), reason="needs whatweb")
+def test_remote_target_blocked_unless_allowed(paths, store):
+    config = load_config(paths, {})
+    session = IntakeManager(config, store).url("http://10.1.2.3/").session.id
+    runner = Runner(config, store, ToolManager(config), lambda _: True)
+    with pytest.raises(ExecutionError, match="loopback"):
+        runner.run(session, "whatweb")
+
+
+@pytest.mark.skipif(not shutil.which("whatweb"), reason="needs whatweb")
+def test_web_scan_needs_approval(paths, store):
+    config = load_config(paths, {})
+    session = IntakeManager(config, store).url("http://127.0.0.1:1/").session.id
+    runner = Runner(config, store, ToolManager(config))  # default: refuse
+    with pytest.raises(NotApprovedError):
+        runner.run(session, "whatweb")
+
+
+@needs_sandbox
+@pytest.mark.skipif(not shutil.which("whatweb"), reason="needs whatweb")
+def test_real_whatweb_identifies_a_local_server(paths, store, tmp_path):
+    (tmp_path / "index.html").write_text("<html><title>CTF Portal</title><body></body></html>")
+    with _http_server(tmp_path) as port:
+        config = load_config(paths, {})
+        session = IntakeManager(config, store).url(f"http://127.0.0.1:{port}/").session.id
+        runner = Runner(config, store, ToolManager(config), lambda _: True)  # approve
+        record, _ = runner.run(session, "whatweb")
+    assert record.status is ExecutionStatus.SUCCEEDED, record.error
+    assert record.result["status"] == 200 and record.result["title"] == "CTF Portal"
+
+
+@needs_sandbox
+@pytest.mark.skipif(not shutil.which("ffuf"), reason="needs ffuf")
+def test_real_ffuf_finds_paths_on_a_local_server(paths, store, tmp_path):
+    srv = tmp_path / "srv"
+    srv.mkdir()
+    (srv / "index.html").write_text("root")
+    (srv / "secret.html").write_text("flag")
+    wordlist = tmp_path / "wl.txt"
+    wordlist.write_text("secret.html\nmissing.html\nindex.html\n")
+    with _http_server(srv) as port:
+        config = load_config(paths, {})
+        session = IntakeManager(config, store).url(f"http://127.0.0.1:{port}/").session.id
+        runner = Runner(config, store, ToolManager(config), lambda _: True)
+        record, _ = runner.run(session, "ffuf", wordlist=wordlist)
+    assert record.status is ExecutionStatus.SUCCEEDED, record.error
+    found = {row["path"] for row in record.result["found"]}
+    assert "secret.html" in found and "missing.html" not in found
 
 
 # Commands
