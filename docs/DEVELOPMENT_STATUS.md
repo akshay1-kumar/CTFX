@@ -1,11 +1,12 @@
 # Development status
 
-Updated 2026-12-23. Nothing since Phase 3 (`7c1a1e2`) is committed.
+Updated 2026-12-23. All work up to `18d1ad7` is committed on `main`.
 
 - **Last completed:** third adapter group (radare2, openssl), automatic and semi-automatic modes, flag detection,
-  reports, recovery, evaluation, platform validation.
+  reports, recovery, evaluation, platform validation. Then a fix: flags under several encodings are
+  now also found inside other text.
 - **In progress:** nothing half-finished.
-- **Tests:** 405 passed, 0 failed. See [TEST_RESULTS.md](TEST_RESULTS.md).
+- **Tests:** 419 passed, 0 failed on Python 3.14. See [TEST_RESULTS.md](TEST_RESULTS.md).
 - **New code:** `ctfx/automation`, `ctfx/evidence`, `ctfx/evaluation`, `ctfx/flag_detector`,
   `ctfx/reports`, `ctfx/tool_manager/adapters`, `ctfx/detection/encodings.py`.
 
@@ -13,6 +14,8 @@ Updated 2026-12-23. Nothing since Phase 3 (`7c1a1e2`) is committed.
 
 - Scores above 0.9 are too confident, and `misc` is not recognised.
 - Encoded values under 24 characters do not count towards the category, though flags in them are found.
+- Several layers of encoding are undone only in content up to 64 KB and for the first few hundred
+  encoded values. A value split over several lines among other text is not joined.
 - E01 disk images are planned for but were never tested.
 
 ## Next action
