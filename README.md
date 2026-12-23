@@ -3,7 +3,7 @@
 CTF analysis and automation framework for Kali Linux. AI assistance is optional and off by default.
 
 **Status: 5.0.0.dev4, in development.** CTFX takes in a challenge, identifies every file, suggests a
-category, runs 17 read-only tools in a sandbox, looks for flags and writes a report. The other 107
+category, runs 18 read-only tools in a sandbox, looks for flags and writes a report. The other 106
 tools it knows are only detected. See [docs/DEVELOPMENT_STATUS.md](docs/DEVELOPMENT_STATUS.md) for
 what is missing and [docs/ACCURACY_REPORT.md](docs/ACCURACY_REPORT.md) for how often it is right.
 
@@ -119,6 +119,21 @@ layers of hex, base32, base64, base85, ROT13, reversal and one-byte XOR. Several
 only in content up to 64 KB, for the whole text and for the first few hundred encoded values in it;
 a value split over several lines among other text is not joined. Every flag is a **candidate**:
 CTFX never checks or submits one.
+
+## Memory images
+
+```bash
+ctfx run SESSION volatility3 --plugin windows.pslist
+ctfx run SESSION volatility3 --plugin linux.pslist --file 2
+```
+
+CTFX runs a Volatility 3 plugin on the image and flattens its JSON into rows. The plugin name is
+passed as the final argument and checked against a strict character set, so it cannot become
+another option. Because the sandbox has no network, Volatility runs with `--offline` and never
+downloads symbol tables: a Windows image whose symbols are not already in Volatility's `symbols`
+directory will fail with a symbols error. Put the symbol tables there, or analyse an image whose
+symbols are available offline. Like cracking, this is run by hand, not as part of automatic
+analysis.
 
 ## Cracking password hashes
 

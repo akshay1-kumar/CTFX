@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ctfx.core.errors import NotFoundError
-from ctfx.tool_manager.adapters import binary, cracking, files, forensics, network
+from ctfx.tool_manager.adapters import binary, cracking, files, forensics, memory, network
 from ctfx.tool_manager.adapters.base import Operation
 
 OPERATIONS = (
@@ -12,6 +12,7 @@ OPERATIONS = (
     *network.OPERATIONS,
     *binary.OPERATIONS,
     *cracking.OPERATIONS,
+    *memory.OPERATIONS,
 )
 
 __all__ = ["OPERATIONS", "Operation", "get_operation", "operations_for"]

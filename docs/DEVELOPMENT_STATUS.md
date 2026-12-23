@@ -5,9 +5,9 @@ Updated 2026-12-23. All work up to `18d1ad7` is committed on `main`.
 - **Last completed:** third adapter group (radare2, openssl), automatic and semi-automatic modes, flag detection,
   reports, recovery, evaluation, platform validation. Then a fix: flags under several encodings are
   now also found inside other text. Then exploit scaffolding began: ROP gadget search
-  (ROPgadget, run automatically after readelf on an ELF) and libc one-gadgets (one_gadget, by hand). Then password cracking with John (by hand, with your wordlist).
+  (ROPgadget, run automatically after readelf on an ELF) and libc one-gadgets (one_gadget, by hand). Then password cracking with John, and Volatility 3 memory plugins (both by hand).
 - **In progress:** nothing half-finished.
-- **Tests:** 428 passed, 0 failed on Python 3.14. See [TEST_RESULTS.md](TEST_RESULTS.md).
+- **Tests:** 431 passed, 0 failed on Python 3.14. See [TEST_RESULTS.md](TEST_RESULTS.md).
 - **New code:** `ctfx/automation`, `ctfx/evidence`, `ctfx/evaluation`, `ctfx/flag_detector`,
   `ctfx/reports`, `ctfx/tool_manager/adapters`, `ctfx/detection/encodings.py`.
 
@@ -24,7 +24,7 @@ Updated 2026-12-23. All work up to `18d1ad7` is committed on `main`.
 Collect unseen, labelled challenges and run `ctfx evaluate` on them before changing any more rules.
 Then add adapters in `ctfx/tool_manager/adapters/`. These wait for something that is missing here:
 
-- `volatility3`: a real memory image to verify it with
+- `volatility3`: an adapter exists (offline, JSON output); it still needs a real memory image to verify, and Windows symbol download will not work in the no-network sandbox
 - `oletools`, `zeek`: not installed
 - Burp Suite, ZAP, Ghidra and other applications: the integration manager (Phase 6) comes first
 - AI providers: a key, or a running Ollama

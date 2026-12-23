@@ -23,7 +23,15 @@ from ctfx.core.errors import DatabaseError, ExecutionError, NotApprovedError, No
 from ctfx.database.models import Execution, ExecutionStatus
 from ctfx.detection.intake import IntakeManager
 from ctfx.tool_manager import ToolManager
-from ctfx.tool_manager.adapters import OPERATIONS, Operation, binary, cracking, files, get_operation
+from ctfx.tool_manager.adapters import (
+    OPERATIONS,
+    Operation,
+    binary,
+    cracking,
+    files,
+    get_operation,
+    memory,
+)
 
 needs_sandbox = pytest.mark.skipif(not sandbox.available(), reason="bubblewrap does not work here")
 GUARDED = [name for name in ActionPermissions.model_fields if name != "local_analysis"]
@@ -321,7 +329,9 @@ def test_operations_are_well_formed():
         rules = "/r" if op.needs_rules else None
         wordlist = "/w" if op.needs_wordlist else None
         variant = "raw-md5" if op.takes_variant else None
-        assert op.arguments("/x", rules, wordlist=wordlist, variant=variant)[-1] == "/x"
+        argv = op.arguments("/x", rules, wordlist=wordlist, variant=variant)
+        # The evidence is always present as a value we control, last or filled into a source slot.
+        assert "/x" in argv and (argv[-1] == "/x" or op._slots("source"))
     assert get_operation("strings").name == "ascii"
     with pytest.raises(NotFoundError, match="choose from"):
         get_operation("strings", "nope")
@@ -416,6 +426,39 @@ def test_variant_token_cannot_become_another_argument():
         john.arguments("/x", variant="raw-md5")
     with pytest.raises(ValueError, match="format is needed"):
         john.arguments("/x", wordlist="/w")
+
+
+def test_volatility_parser_flattens_rows_and_trees():
+    flat = '[{"PID": 4, "ImageFileName": "System"}, {"PID": 88, "ImageFileName": "smss.exe"}]'
+    result = memory.parse_volatility(flat)
+    assert result["count"] == 2 and result["rows"][0] == {"PID": 4, "ImageFileName": "System"}
+    tree = '[{"PID": 4, "__children": [{"PID": 88, "__children": []}]}]'
+    rows = memory.parse_volatility(tree)["rows"]
+    assert rows == [{"PID": 4}, {"tree_depth": 1, "PID": 88}]
+    assert memory.parse_volatility("[]")["rows"] == []  # a plugin that found nothing
+    with pytest.raises((ValueError, json.JSONDecodeError)):
+        memory.parse_volatility("not json")
+
+
+def test_volatility_command_puts_the_image_before_the_plugin():
+    argv = get_operation("volatility3").arguments("/tmp/input", variant="windows.pslist")
+    assert argv == ["-q", "-r", "json", "--offline", "-f", "/tmp/input", "windows.pslist"]
+    with pytest.raises(ValueError, match="valid format"):
+        get_operation("volatility3").arguments("/tmp/input", variant="windows.pslist; rm -rf /")
+
+
+@needs_sandbox
+@pytest.mark.skipif(not shutil.which("vol"), reason="needs volatility3")
+def test_real_volatility_runs_in_the_sandbox(paths, store, tmp_path):
+    # No real image here, so the plugin cannot succeed; this proves vol runs, offline, in the
+    # sandbox and that CTFX records a clean failure rather than hanging on a symbol download.
+    (tmp_path / "mem.raw").write_bytes(b"not a memory image" * 100)
+    config = load_config(paths, {})
+    session = IntakeManager(config, store).file(tmp_path / "mem.raw").session.id
+    record, _ = Runner(config, store, ToolManager(config)).run(
+        session, "volatility3", variant="windows.pslist", force=True
+    )
+    assert record.status is ExecutionStatus.FAILED and record.error
 
 
 @needs_sandbox

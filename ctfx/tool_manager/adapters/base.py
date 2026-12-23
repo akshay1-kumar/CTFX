@@ -17,9 +17,11 @@ VARIANT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 class Slot:
     """A place in ``args`` filled at run time with a value the framework controls.
 
-    ``kind`` is ``variant`` (a token checked against :data:`VARIANT`) or ``wordlist`` (a mounted
-    path). ``template`` places the value inside one argument, e.g. ``--format={}``, so the value
-    is never a separate argument of its own.
+    ``kind`` is ``variant`` (a token checked against :data:`VARIANT`), ``wordlist`` (a mounted
+    path) or ``source`` (the evidence path, for tools that cannot take the file as the last
+    argument). ``template`` places the value inside one argument, e.g. ``--format={}``, so the
+    value is never a separate argument of its own. When a ``source`` slot is present the evidence
+    is filled in there instead of being appended at the end.
     """
 
     kind: str
@@ -37,14 +39,19 @@ def wordlist(template: str) -> Slot:
     return Slot("wordlist", template)
 
 
+def source(template: str = "{}") -> Slot:
+    return Slot("source", template)
+
+
 @dataclass(frozen=True)
 class Operation:
     """One fixed way of calling a tool on one file.
 
     ``args`` are constants, apart from :class:`Slot` placeholders the framework fills, and the
-    file always comes last as an absolute path, so nothing from a challenge can be taken for an
-    option. The only things a caller can add are a rules file and a wordlist (each as a path), a
-    sector number, and a variant token chosen from the tool's fixed set.
+    file comes last as an absolute path (or in a ``source`` slot for tools that need it earlier),
+    so nothing from a challenge can be taken for an option. The only things a caller can add are a
+    rules file and a wordlist (each as a path), a sector number, and a variant token chosen from
+    the tool's fixed set.
     """
 
     tool: str
@@ -91,17 +98,18 @@ class Operation:
             raise ValueError(f"{variant!r} is not a valid format: letters, digits, . _ - only")
         if offset is not None and not (self.takes_offset and 0 <= offset <= MAX_SECTOR):
             raise ValueError("this offset cannot be used here")
+        values = {"variant": variant, "wordlist": wordlist, "source": source}
         filled = []
         for arg in self.args:
             if isinstance(arg, Slot):
-                filled.append(arg.fill(variant if arg.kind == "variant" else wordlist))  # type: ignore[arg-type]
+                filled.append(arg.fill(values[arg.kind]))  # type: ignore[arg-type]
             else:
                 filled.append(arg)
         return [
             *filled,
             *(["-o", str(offset)] if offset is not None else []),
             *([rules] if rules is not None else []),
-            source,
+            *([source] if not self._slots("source") else []),
         ]
 
     def accepts_type(self, file_type: str | None) -> bool:

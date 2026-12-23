@@ -393,15 +393,28 @@ def run_tool(
     fmt: Annotated[
         str | None, typer.Option("--format", help="Hash format for john, e.g. raw-md5.")
     ] = None,
+    plugin: Annotated[
+        str | None, typer.Option("--plugin", help="Volatility 3 plugin, e.g. windows.pslist.")
+    ] = None,
     force: Annotated[bool, typer.Option("--force", help="Ignore an earlier result.")] = False,
     as_json: JsonOption = False,
 ) -> None:
     """Run a tool on a file of a session, inside a sandbox."""
+    if fmt is not None and plugin is not None:
+        raise typer.BadParameter("give --format or --plugin, not both")
     config = _load()
     with _store(config) as store:
         runner = Runner(config, store, ToolManager(config), _ask)
         record, reused = runner.run(
-            session_id, tool, operation, file, force, rules, offset, wordlist=wordlist, variant=fmt
+            session_id,
+            tool,
+            operation,
+            file,
+            force,
+            rules,
+            offset,
+            wordlist=wordlist,
+            variant=fmt or plugin,
         )
     folder = config.workspace / record.session_id / (record.output_dir or "")
     if as_json:
