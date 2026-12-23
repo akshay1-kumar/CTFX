@@ -3,7 +3,7 @@
 CTF analysis and automation framework for Kali Linux. AI assistance is optional and off by default.
 
 **Status: 5.0.0.dev4, in development.** CTFX takes in a challenge, identifies every file, suggests a
-category, runs 16 read-only tools in a sandbox, looks for flags and writes a report. The other 108
+category, runs 17 read-only tools in a sandbox, looks for flags and writes a report. The other 107
 tools it knows are only detected. See [docs/DEVELOPMENT_STATUS.md](docs/DEVELOPMENT_STATUS.md) for
 what is missing and [docs/ACCURACY_REPORT.md](docs/ACCURACY_REPORT.md) for how often it is right.
 
@@ -34,7 +34,7 @@ python3 -m venv .venv
 | `ctfx report SESSION [--format html] [-o FILE]` | Report in Markdown, HTML or JSON |
 | `ctfx verify SESSION finding NUMBER confirmed` | Record your verdict on a finding or flag |
 | `ctfx evaluate MANIFEST` | Measure CTFX against labelled challenges |
-| `ctfx run SESSION TOOL [--op NAME] [--file NUMBER]` | Run a tool on a file of a session |
+| `ctfx run SESSION TOOL [--op NAME] [--file NUMBER] [--wordlist FILE] [--format NAME]` | Run a tool on a file of a session |
 | `ctfx tools [--category NAME] [--missing] [--quick]` | List security tools and check them |
 | `ctfx tools show ID` | Check one tool and show its details |
 | `ctfx doctor [--json]` | Check CTFX's own setup; exits 1 if something is broken |
@@ -119,6 +119,19 @@ layers of hex, base32, base64, base85, ROT13, reversal and one-byte XOR. Several
 only in content up to 64 KB, for the whole text and for the first few hundred encoded values in it;
 a value split over several lines among other text is not joined. Every flag is a **candidate**:
 CTFX never checks or submits one.
+
+## Cracking password hashes
+
+```bash
+ctfx run SESSION john --format raw-md5 --wordlist /usr/share/wordlists/rockyou.txt
+```
+
+John reads a file of hashes and tries each word of your wordlist against them, in the sandbox with
+no network. The wordlist is mounted read-only and is never copied or changed. `--format` is passed
+to John only as the value of its `--format` option, so it cannot turn into another argument; run
+`john --list=formats` to see the names. Cracking is **not** run automatically, because the wordlist
+is yours to choose; start it yourself with `ctfx run`. Cracked passwords are candidates, like flags:
+CTFX never submits them.
 
 ## Running a tool
 

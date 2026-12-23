@@ -387,6 +387,12 @@ def run_tool(
     offset: Annotated[
         int | None, typer.Option("--offset", min=0, help="Start sector of a partition, for fls.")
     ] = None,
+    wordlist: Annotated[
+        Path | None, typer.Option("--wordlist", help="Wordlist file, for cracking.")
+    ] = None,
+    fmt: Annotated[
+        str | None, typer.Option("--format", help="Hash format for john, e.g. raw-md5.")
+    ] = None,
     force: Annotated[bool, typer.Option("--force", help="Ignore an earlier result.")] = False,
     as_json: JsonOption = False,
 ) -> None:
@@ -394,7 +400,9 @@ def run_tool(
     config = _load()
     with _store(config) as store:
         runner = Runner(config, store, ToolManager(config), _ask)
-        record, reused = runner.run(session_id, tool, operation, file, force, rules, offset)
+        record, reused = runner.run(
+            session_id, tool, operation, file, force, rules, offset, wordlist=wordlist, variant=fmt
+        )
     folder = config.workspace / record.session_id / (record.output_dir or "")
     if as_json:
         _print_json(_run_dict(record) | {"reused": reused, "output": str(folder)})

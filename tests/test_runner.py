@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import shutil
@@ -22,7 +23,7 @@ from ctfx.core.errors import DatabaseError, ExecutionError, NotApprovedError, No
 from ctfx.database.models import Execution, ExecutionStatus
 from ctfx.detection.intake import IntakeManager
 from ctfx.tool_manager import ToolManager
-from ctfx.tool_manager.adapters import OPERATIONS, Operation, binary, files, get_operation
+from ctfx.tool_manager.adapters import OPERATIONS, Operation, binary, cracking, files, get_operation
 
 needs_sandbox = pytest.mark.skipif(not sandbox.available(), reason="bubblewrap does not work here")
 GUARDED = [name for name in ActionPermissions.model_fields if name != "local_analysis"]
@@ -318,7 +319,9 @@ def test_operations_are_well_formed():
     for op in OPERATIONS:
         assert op.tool in catalog and op.action in ActionPermissions.model_fields
         rules = "/r" if op.needs_rules else None
-        assert op.arguments("/x", rules)[-1] == "/x"
+        wordlist = "/w" if op.needs_wordlist else None
+        variant = "raw-md5" if op.takes_variant else None
+        assert op.arguments("/x", rules, wordlist=wordlist, variant=variant)[-1] == "/x"
     assert get_operation("strings").name == "ascii"
     with pytest.raises(NotFoundError, match="choose from"):
         get_operation("strings", "nope")
@@ -386,6 +389,50 @@ def test_one_gadget_parser():
         "command": 'execve("/bin/sh", rsp+0x40, environ)',
         "constraints": ["rsp & 0xf == 0", "rcx == NULL"],
     }
+
+
+def test_john_parser():
+    text = (
+        "Loaded 1 password hash (Raw-MD5 [MD5 256/256 AVX2 8x3])\n"
+        "Note: Minimum length forced\n"
+        "s3cr3t!\x1b[0m          (?\x1b[0m)     \n"
+        "hunter2          (admin)\n"
+    )
+    result = cracking.parse_john(text)
+    assert result["count"] == 2
+    assert result["cracked"][0] == {"password": "s3cr3t!", "login": "?"}
+    assert result["cracked"][1] == {"password": "hunter2", "login": "admin"}
+    assert cracking.parse_john("")["cracked"] == []  # nothing cracked is not a failure
+
+
+def test_variant_token_cannot_become_another_argument():
+    john = get_operation("john")
+    good = john.arguments("/x", wordlist="/w", variant="raw-md5")
+    assert good == ["--format=raw-md5", "--wordlist=/w", "--pot=john.pot", "/x"]
+    for bad in ("raw-md5 --fork=99", "raw md5", "a;b", "--foo", "raw/md5"):
+        with pytest.raises(ValueError, match="valid format"):
+            john.arguments("/x", wordlist="/w", variant=bad)
+    with pytest.raises(ValueError, match="wordlist is needed"):
+        john.arguments("/x", variant="raw-md5")
+    with pytest.raises(ValueError, match="format is needed"):
+        john.arguments("/x", wordlist="/w")
+
+
+@needs_sandbox
+@pytest.mark.skipif(not shutil.which("john"), reason="needs john")
+def test_real_john_cracks_a_known_hash(paths, store, tmp_path):
+    secret = "s3cr3t!"
+    (tmp_path / "wl.txt").write_text(f"letmein\npassword\n{secret}\nsunshine\n")
+    digest = hashlib.md5(secret.encode()).hexdigest()  # noqa: S324 - a CTF hash, not security
+    (tmp_path / "hashes.txt").write_text(digest + "\n")
+    config = load_config(paths, {})
+    session = IntakeManager(config, store).file(tmp_path / "hashes.txt").session.id
+    record, _ = Runner(config, store, ToolManager(config)).run(
+        session, "john", wordlist=tmp_path / "wl.txt", variant="raw-md5"
+    )
+    assert record.status is ExecutionStatus.SUCCEEDED, record.error
+    assert [c["password"] for c in record.result["cracked"]] == [secret]
+    assert any(f["name"] == "john.pot" for f in record.result["saved"])
 
 
 @needs_sandbox

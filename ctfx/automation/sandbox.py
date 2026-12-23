@@ -16,6 +16,7 @@ PRLIMIT = "/usr/bin/prlimit"
 INPUT = "/tmp/input"  # noqa: S108 - paths inside the sandbox, on its private /tmp
 OUTPUT = "/tmp/output"  # noqa: S108
 RULES = "/tmp/rules"  # noqa: S108
+WORDLIST = "/tmp/wordlist"  # noqa: S108
 _POLL = 0.05
 # The home folder is hidden, except for the places where users install programs.
 _HOME_PROGRAMS = (
@@ -50,7 +51,12 @@ def available() -> bool:
 
 
 def _wrap(
-    program: Path, source: Path, output: Path, scratch_mb: int, rules: Path | None
+    program: Path,
+    source: Path,
+    output: Path,
+    scratch_mb: int,
+    rules: Path | None,
+    wordlist: Path | None = None,
 ) -> list[str]:
     home = Path.home()
     command = [BWRAP, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
@@ -68,6 +74,8 @@ def _wrap(
             command += ["--ro-bind", str(shown), str(shown)]
     if rules:
         command += ["--ro-bind", str(rules), RULES]
+    if wordlist:
+        command += ["--ro-bind", str(wordlist), WORDLIST]
     return [
         *command, "--ro-bind", str(source), INPUT, "--bind", str(output), OUTPUT,
         "--chdir", OUTPUT, "--unshare-all", "--die-with-parent", "--new-session", "--",
@@ -82,6 +90,7 @@ def execute(
     search_path: str,
     sandbox: bool,
     rules: Path | None = None,
+    wordlist: Path | None = None,
 ) -> Outcome:
     """Run ``argv``, writing ``stdout``, ``stderr`` and ``output/`` in ``folder``."""
     output = folder / "output"
@@ -91,7 +100,7 @@ def execute(
         "--", *argv,
     ]  # fmt: skip
     command = (
-        [*_wrap(Path(argv[0]), source, output, limits.output_mb, rules), *bounded]
+        [*_wrap(Path(argv[0]), source, output, limits.output_mb, rules, wordlist), *bounded]
         if sandbox
         else bounded
     )

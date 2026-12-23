@@ -28,6 +28,7 @@ log = logging.getLogger("ctfx.runner")
 
 MAX_SAVED = 500
 MAX_RULES = 5 * 1024 * 1024
+MAX_WORDLIST = 8 * 1024**3  # a wordlist is mounted read-only, not copied, so this is generous
 _USABLE = (ToolStatus.AVAILABLE, ToolStatus.PARTIALLY_SUPPORTED)
 
 
@@ -50,6 +51,8 @@ class Runner:
         force: bool = False,
         rules: Path | None = None,
         offset: int | None = None,
+        wordlist: Path | None = None,
+        variant: str | None = None,
     ) -> tuple[Execution, bool]:
         """Run an operation on one file. The flag says whether an earlier result was reused."""
         op = get_operation(tool, operation)
@@ -57,7 +60,8 @@ class Runner:
         session_id = self._store.get(session_id).id
         evidence = self._choose(session_id, evidence_id, op)
         source = self._verified(session_id, evidence)
-        extra = _Extra(_check_rules(rules) if rules else None, offset)
+        word = _check_wordlist(wordlist) if wordlist else None
+        extra = _Extra(_check_rules(rules) if rules else None, offset, word, variant)
         program = self._program(op, report)
         try:
             argv = [program, *extra.arguments(op, str(source))]
@@ -107,14 +111,16 @@ class Runner:
         # The sandbox gets our checked copy, so the rules cannot change after the check.
         rules = extra.save(folder) if extra.rules is not None else None
         shown = sandbox.RULES if protected else str(rules)
+        word = extra.wordlist[0] if extra.wordlist is not None else None
+        shown_word = sandbox.WORDLIST if protected else (str(word) if word else None)
         argv = [
             program,
-            *extra.arguments(op, sandbox.INPUT if protected else str(source), shown),
+            *extra.arguments(op, sandbox.INPUT if protected else str(source), shown, shown_word),
         ]
         self._store.start_execution(record.id, str(folder.relative_to(root)))
         try:
             outcome = sandbox.execute(
-                argv, source, folder, limits, self._tools.search_path, protected, rules
+                argv, source, folder, limits, self._tools.search_path, protected, rules, word
             )
         except BaseException as exc:
             stopped = isinstance(exc, KeyboardInterrupt)
@@ -206,14 +212,23 @@ class Runner:
 
 @dataclass(frozen=True)
 class _Extra:
-    """The optional inputs of an operation. Rules are held as bytes, so they are read once."""
+    """The optional inputs of an operation. Rules are held as bytes, so they are read once.
+
+    A wordlist is held as its path and a cheap signature (size and mtime); it is mounted read-only
+    rather than copied, because it may be very large and needs no integrity guarantee of its own.
+    """
 
     rules: tuple[Path, bytes] | None
     offset: int | None
+    wordlist: tuple[Path, str] | None = None
+    variant: str | None = None
 
-    def arguments(self, op: Operation, source: str, rules: str | None = None) -> list[str]:
+    def arguments(
+        self, op: Operation, source: str, rules: str | None = None, wordlist: str | None = None
+    ) -> list[str]:
         path = None if self.rules is None else rules or str(self.rules[0])
-        return op.arguments(source, path, self.offset)
+        word = None if self.wordlist is None else wordlist or str(self.wordlist[0])
+        return op.arguments(source, path, self.offset, word, self.variant)
 
     def save(self, folder: Path) -> Path:
         assert self.rules is not None  # noqa: S101 - checked by the caller
@@ -224,6 +239,22 @@ class _Extra:
 
     def digest(self) -> str | None:
         return hashlib.sha256(self.rules[1]).hexdigest() if self.rules else None
+
+
+def _check_wordlist(path: Path) -> tuple[Path, str]:
+    path = path.expanduser().absolute()
+    try:
+        if not path.is_file():  # a pipe or device could block or never end
+            raise ExecutionError(f"Wordlist {path} is not a regular file")
+        stat_result = path.stat()
+    except OSError as exc:
+        raise ExecutionError(f"Cannot read wordlist {path}: {exc.strerror}") from exc
+    if stat_result.st_size == 0:
+        raise ExecutionError(f"Wordlist {path} is empty")
+    if stat_result.st_size > MAX_WORDLIST:
+        raise ExecutionError(f"Wordlist {path} is larger than {MAX_WORDLIST // 1024**3} GB")
+    # Size and mtime are enough to notice a changed wordlist without reading gigabytes.
+    return path, f"{stat_result.st_size}:{int(stat_result.st_mtime)}"
 
 
 def _check_rules(path: Path) -> tuple[Path, bytes]:
@@ -279,8 +310,9 @@ def _means_empty(op: Operation, folder: Path) -> bool:
 
 def _cache_key(op: Operation, report: ToolReport, evidence: Evidence, extra: _Extra) -> str:
     parts = [
-        op.tool, op.name, op.args, report.path, report.version, evidence.sha256,
-        extra.digest(), extra.offset,
+        op.tool, op.name, [str(arg) for arg in op.args], report.path, report.version,
+        evidence.sha256, extra.digest(), extra.offset, extra.variant,
+        extra.wordlist[1] if extra.wordlist else None,
     ]  # fmt: skip
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
 

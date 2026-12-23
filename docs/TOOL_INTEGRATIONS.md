@@ -20,9 +20,10 @@ them only read the file, use the `local_analysis` permission and have no network
 | radare2 | info (rabin2) | program built with GCC, compared with readelf; one Windows program by hand |
 | ROPgadget | gadgets (never runs the program) | GCC-built non-PIE program; `ret` and other key gadgets found |
 | one_gadget | magic | parser checked on recorded output; needs a libc to run |
+| john | crack | a known MD5 recovered from a small wordlist, in the sandbox |
 | openssl | public-key, private-key, certificate | keys made for the test; a locked key fails without waiting |
 
-16 of the 124 tools in the catalogue have an adapter. The other 108 are only detected.
+17 of the 124 tools in the catalogue have an adapter. The other 107 are only detected.
 
 YARA rules are copied into the run folder before use. Compiled rules, `include` lines, special files
 and files over 5 MB are refused.
