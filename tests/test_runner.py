@@ -613,6 +613,66 @@ def test_web_commands_place_the_url_as_a_value():
     ]
     ffuf = get_operation("ffuf").arguments("http://h", wordlist="/w")
     assert ffuf[:4] == ["-u", "http://h/FUZZ", "-w", "/w"] and "-s" in ffuf
+    assert get_operation("nikto").arguments("http://h/") == ["-h", "http://h/", "-ask", "no"]
+    assert get_operation("sqlmap").arguments("http://h/?id=1") == [
+        "-u",
+        "http://h/?id=1",
+        "--batch",
+        "--disable-coloring",
+    ]
+
+
+def test_nikto_parser():
+    text = (
+        "- Nikto v2.6.1\n"
+        "+ Target IP:          127.0.0.1\n"
+        "+ Server: SimpleHTTP/0.6 Python/3.14\n"
+        "+ [013587] /: Suggested security header missing: content-security-policy.\n"
+        "+ /admin/: This might be interesting.\n"
+        "+ 8141 requests: 4 errors and 2 items reported on the remote host\n"
+        "+ 1 host(s) tested\n"
+    )
+    result = web.parse_nikto(text)
+    assert result["server"] == "SimpleHTTP/0.6 Python/3.14" and result["count"] == 2
+    assert result["findings"][0] == {
+        "id": "013587",
+        "text": "/: Suggested security header missing: content-security-policy.",
+    }
+    assert result["findings"][1] == {"id": None, "text": "/admin/: This might be interesting."}
+
+
+def test_sqlmap_parser():
+    nothing = "[17:15:24] [INFO] testing\nall tested parameters do not appear to be injectable\n"
+    assert web.parse_sqlmap(nothing) == {
+        "injectable": False,
+        "parameters": [],
+        "techniques": [],
+        "dbms": None,
+    }
+    found = (
+        "sqlmap identified the following injection point(s)\n"
+        "Parameter: id (GET)\n"
+        "    Type: boolean-based blind\n"
+        "    Type: time-based blind\n"
+        "[INFO] the back-end DBMS is MySQL\n"
+    )
+    result = web.parse_sqlmap("\x1b[32m" + found)
+    assert result["injectable"] and result["parameters"] == ["id (GET)"]
+    assert result["techniques"] == ["boolean-based blind", "time-based blind"]
+    assert result["dbms"] == "MySQL"
+
+
+@needs_sandbox
+@pytest.mark.skipif(not shutil.which("nikto"), reason="needs nikto")
+def test_real_nikto_scans_a_local_server(paths, store, tmp_path):
+    (tmp_path / "index.html").write_text("<html><title>x</title></html>")
+    with _http_server(tmp_path) as port:
+        config = load_config(paths, {})
+        session = IntakeManager(config, store).url(f"http://127.0.0.1:{port}/").session.id
+        runner = Runner(config, store, ToolManager(config), lambda _: True)
+        record, _ = runner.run(session, "nikto")
+    assert record.status is ExecutionStatus.SUCCEEDED, record.error
+    assert record.result["server"] and "Python" in record.result["server"]
 
 
 @pytest.mark.skipif(not shutil.which("whatweb"), reason="needs whatweb")

@@ -5,7 +5,7 @@
 | 1 | Packaging, CLI, configuration, database | done |
 | 2 | Input handling and challenge detection | done |
 | 3 | Tool registry and discovery | done |
-| 4 | Security tool adapters | 20 of 124 tools (incl. whatweb, ffuf over the network) |
+| 4 | Security tool adapters | 22 of 124 tools (incl. whatweb, ffuf, nikto, sqlmap over the network) |
 | 5 | Core analysis categories | automatic plan for files, images, PDF, programs, keys, disks and captures only |
 | 6 | Application integration manager | not started |
 | 7 | Burp Suite connector and extension | not started |

@@ -25,9 +25,11 @@ network; `whatweb` and `ffuf` act on a URL over the network and ask for approval
 | volatility3 | run (needs --plugin) | argument order and JSON parser checked; clean failure confirmed in the sandbox; not run on a real image |
 | whatweb | identify | server, title and technologies read from a local test server |
 | ffuf | discover (needs --wordlist) | known paths found on a local test server; missing ones not reported |
+| nikto | scan | server banner and findings read from a local test server |
+| sqlmap | test | ran against a local URL with a parameter; parser checked on recorded output |
 | openssl | public-key, private-key, certificate | keys made for the test; a locked key fails without waiting |
 
-20 of the 124 tools in the catalogue have an adapter. The other 104 are only detected.
+22 of the 124 tools in the catalogue have an adapter. The other 102 are only detected.
 
 YARA rules are copied into the run folder before use. Compiled rules, `include` lines, special files
 and files over 5 MB are refused.

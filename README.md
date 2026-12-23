@@ -3,8 +3,8 @@
 CTF analysis and automation framework for Kali Linux. AI assistance is optional and off by default.
 
 **Status: 5.0.0.dev4, in development.** CTFX takes in a challenge, identifies every file, suggests a
-category, runs 18 read-only tools in a sandbox, looks for flags and writes a report. Two more tools
-act on a URL over the network, behind the approval step. The other 104
+category, runs 18 read-only tools in a sandbox, looks for flags and writes a report. Four more tools
+act on a URL over the network, behind the approval step. The other 102
 tools it knows are only detected. See [docs/DEVELOPMENT_STATUS.md](docs/DEVELOPMENT_STATUS.md) for
 what is missing and [docs/ACCURACY_REPORT.md](docs/ACCURACY_REPORT.md) for how often it is right.
 
@@ -127,6 +127,8 @@ CTFX never checks or submits one.
 ctfx analyze --url http://127.0.0.1:8000/
 ctfx run SESSION whatweb                                   # server, title, technologies
 ctfx run SESSION ffuf --wordlist /usr/share/wordlists/dirb/common.txt   # find paths
+ctfx run SESSION nikto                                     # known server issues
+ctfx run SESSION sqlmap                                    # SQL injection (use a URL with a parameter)
 ```
 
 These are the only tools that use the network. They act on the URL of a `--url` session, and every
@@ -135,12 +137,13 @@ run must pass two checks first:
 - **Host.** The target host must be a loopback address unless you set `integrations.gateway.allow_remote`
   to true. CTFX checks this itself, before the tool starts; the sandbox sharing the network does not
   weaken it.
-- **Approval.** `whatweb` is `external_network` and `ffuf` is `active_scan`; both ask before each run
-  (and without a terminal the answer is no). Only run them against targets you are allowed to test.
+- **Approval.** `whatweb` is `external_network`, `ffuf` and `nikto` are `active_scan`, and `sqlmap`
+  is `exploitation`; all ask before each run (and without a terminal the answer is no). Only run them
+  against targets you are allowed to test.
 
 The URL and the wordlist are the only values you supply, and each is placed inside a single
-argument, so neither can become another option. More web tools (sqlmap, nikto) are recognised but
-not adapted yet.
+argument, so neither can become another option. For `sqlmap`, point the session at a URL with a
+parameter (`...?id=1`) so there is something to test.
 
 ## Memory images
 
