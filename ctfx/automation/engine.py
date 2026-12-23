@@ -232,6 +232,9 @@ def _follow_up(step: Step, record: Execution) -> list[Step]:
     def then(tool: str, operation: str, reason: str, offset: int | None = None) -> Step:
         return Step(tool, operation, step.evidence, reason, offset)
 
+    if key == ("readelf", "headers") and step.evidence.file_type == "elf":
+        # Not core dumps or other formats, and not libc (one_gadget is run by hand on it).
+        return [then("ropgadget", "gadgets", "ROP gadgets in case a chain is needed")]
     if key == ("pdfid", "triage") and any(
         result.get("counts", {}).get(n) for n in ("/JS", "/JavaScript")
     ):

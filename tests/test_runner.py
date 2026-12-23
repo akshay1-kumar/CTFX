@@ -15,14 +15,14 @@ from test_tools import assert_gone
 from ctfx.automation import runner as runner_module
 from ctfx.automation import sandbox
 from ctfx.automation.approval import ApprovalRequest, decide, refuse
-from ctfx.automation.runner import Runner
+from ctfx.automation.runner import _USABLE, Runner
 from ctfx.config import load_config
 from ctfx.config.models import ActionPermissions
 from ctfx.core.errors import DatabaseError, ExecutionError, NotApprovedError, NotFoundError
 from ctfx.database.models import Execution, ExecutionStatus
 from ctfx.detection.intake import IntakeManager
 from ctfx.tool_manager import ToolManager
-from ctfx.tool_manager.adapters import OPERATIONS, Operation, files, get_operation
+from ctfx.tool_manager.adapters import OPERATIONS, Operation, binary, files, get_operation
 
 needs_sandbox = pytest.mark.skipif(not sandbox.available(), reason="bubblewrap does not work here")
 GUARDED = [name for name in ActionPermissions.model_fields if name != "local_analysis"]
@@ -342,10 +342,71 @@ def test_exiftool_parser():
     assert files.parse_exiftool(text) == {"tags": {"GPS:Lat": "1"}, "warnings": ["odd"]}
 
 
-@pytest.mark.parametrize("parser", [files.parse_file, files.parse_exiftool, files.parse_readelf])
+@pytest.mark.parametrize(
+    "parser",
+    [files.parse_file, files.parse_exiftool, files.parse_readelf, binary.parse_ropgadget,
+     binary.parse_one_gadget],
+)  # fmt: skip
 def test_parsers_reject_empty_output(parser):
     with pytest.raises((ValueError, json.JSONDecodeError)):
         parser("")
+
+
+def test_ropgadget_parser():
+    text = (
+        "Gadgets information\n"
+        "============================================================\n"
+        "0x0000000000401196 : pop rdi ; ret\n"
+        "0x00000000004011a0 : pop rsi ; pop r15 ; ret\n"
+        "0x000000000040101a : ret\n"
+        "0x0000000000401200 : pop rdi ; ret\n"  # a later duplicate keeps the first address
+        "\nUnique gadgets found: 3\n"
+    )
+    result = binary.parse_ropgadget(text)
+    assert result["total"] == 3 and result["count"] == 4
+    assert result["useful"] == {"pop rdi ; ret": 0x401196, "ret": 0x40101A}
+    assert result["gadgets"][1] == {"address": 0x4011A0, "gadget": "pop rsi ; pop r15 ; ret"}
+
+
+def test_one_gadget_parser():
+    text = (
+        '0x4f302 execve("/bin/sh", rsp+0x40, environ)\n'
+        "constraints:\n"
+        "  rsp & 0xf == 0\n"
+        "  rcx == NULL\n"
+        "\n"
+        '0x4f322 execve("/bin/sh", rsp+0x40, environ)\n'
+        "constraints:\n"
+        "  [rsp+0x40] == NULL\n"
+    )
+    result = binary.parse_one_gadget(text)
+    assert result["count"] == 2
+    assert result["gadgets"][0] == {
+        "offset": 0x4F302,
+        "command": 'execve("/bin/sh", rsp+0x40, environ)',
+        "constraints": ["rsp & 0xf == 0", "rcx == NULL"],
+    }
+
+
+@needs_sandbox
+@pytest.mark.skipif(not shutil.which("gcc"), reason="needs gcc")
+def test_real_ropgadget_lists_gadgets(paths, store, tmp_path):
+    tools = ToolManager(load_config(paths, {}))
+    if tools.check(tools.get("ropgadget")).status not in _USABLE:
+        pytest.skip("ROPgadget is not available")
+    source = tmp_path / "a.c"
+    source.write_text("int main(void) { return 0; }")
+    built = subprocess.run(
+        ["gcc", "-no-pie", "-fno-stack-protector", "-w", "-o", tmp_path / "a", source],
+        capture_output=True,
+    )
+    if built.returncode:
+        pytest.skip(f"gcc cannot build this: {built.stderr[-200:]!r}")
+    config = load_config(paths, {})
+    session = IntakeManager(config, store).file(tmp_path / "a").session.id
+    record, _ = Runner(config, store, ToolManager(config)).run(session, "ropgadget")
+    assert record.status is ExecutionStatus.SUCCEEDED, record.error
+    assert record.result["total"] > 0 and "ret" in record.result["useful"]
 
 
 @pytest.fixture

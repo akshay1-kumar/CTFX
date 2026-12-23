@@ -360,6 +360,25 @@ def test_keys(world, store, tmp_path):
 
 
 @needs_sandbox
+@needs("ROPgadget", "gcc")
+def test_ropgadget_follows_readelf_for_an_elf(world, tmp_path):
+    (tmp_path / "a.c").write_text("int main(void) { return 0; }")
+    built = subprocess.run(
+        ["gcc", "-no-pie", "-fno-stack-protector", "-w", "-o", tmp_path / "a", tmp_path / "a.c"],
+        capture_output=True,
+    )
+    if built.returncode:
+        pytest.skip(f"gcc cannot build this: {built.stderr[-200:]!r}")
+    engine, _, session, _ = world((tmp_path / "a").read_bytes(), "prog")
+    summary = engine.run(session, FULL)
+    ran = {(r.tool, r.operation): r for r in summary.done}
+    assert ("readelf", "headers") in ran  # the step the gadget search follows
+    gadgets = ran.get(("ropgadget", "gadgets"))
+    assert gadgets is not None and gadgets.status is ExecutionStatus.SUCCEEDED
+    assert gadgets.result["total"] > 0 and "ret" in gadgets.result["useful"]
+
+
+@needs_sandbox
 @needs("rabin2", "gcc")
 def test_radare2_agrees_with_readelf(world, tmp_path):
     (tmp_path / "a.c").write_text('#include <stdio.h>\nint main(void) { return puts("x"); }')

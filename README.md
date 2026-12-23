@@ -3,7 +3,7 @@
 CTF analysis and automation framework for Kali Linux. AI assistance is optional and off by default.
 
 **Status: 5.0.0.dev4, in development.** CTFX takes in a challenge, identifies every file, suggests a
-category, runs 14 read-only tools in a sandbox, looks for flags and writes a report. The other 110
+category, runs 16 read-only tools in a sandbox, looks for flags and writes a report. The other 108
 tools it knows are only detected. See [docs/DEVELOPMENT_STATUS.md](docs/DEVELOPMENT_STATUS.md) for
 what is missing and [docs/ACCURACY_REPORT.md](docs/ACCURACY_REPORT.md) for how often it is right.
 
