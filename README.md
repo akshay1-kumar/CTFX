@@ -115,8 +115,10 @@ ctfx report SESSION --format html -o report.html
 Full mode only does what `permissions.yaml` already allows. Anything that needs approval is recorded
 and skipped, and it never waits for an answer. After an interruption, `ctfx resume` reuses the
 finished steps. Flags are looked for in the files and in the tool output, also through several
-layers of hex, base32, base64, base85, ROT13, reversal and one-byte XOR. Every flag is a
-**candidate**: CTFX never checks or submits one.
+layers of hex, base32, base64, base85, ROT13, reversal and one-byte XOR. Several layers are undone
+only in content up to 64 KB, for the whole text and for the first few hundred encoded values in it;
+a value split over several lines among other text is not joined. Every flag is a **candidate**:
+CTFX never checks or submits one.
 
 ## Running a tool
 

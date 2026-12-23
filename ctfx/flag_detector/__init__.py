@@ -8,6 +8,7 @@ import codecs
 import re
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
+from itertools import chain, islice
 from pathlib import Path
 from typing import IO
 
@@ -20,6 +21,8 @@ _DECODE_LIMIT = 64 * 1024 * 1024  # trying encodings is slow, so only the start 
 _BODY = rb"\{[ -z|~]{1,200}\}"
 _BASE64 = re.compile(rb"(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{12,2000}={0,2}")
 _HEX = re.compile(rb"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}){6,1000}(?![0-9A-Fa-f])")
+_TOKENS = (re.compile(rb"[A-Za-z0-9+/_-]{16,}={0,2}"), re.compile(rb"[!-~]{20,}"))
+_MAX_LAYERS = 2000  # shared by all encoded values in one text, so hostile input stays quick
 _PLACEHOLDER = re.compile(
     r"\.\.\.|x{3,}|\*{2,}|^_+$|%s|<.*>|\b(?:fake|example|placeholder|redacted|your|sample|dummy)",
     re.I,
@@ -38,6 +41,9 @@ class FlagDetector:
     def __init__(self, prefixes: Iterable[str]) -> None:
         names = sorted({p.encode() for p in prefixes}, key=len, reverse=True)
         self._names = names
+        self._xored = [
+            (key, bytes(c ^ key for c in name + b"{")) for name in names for key in range(1, 256)
+        ]
         self._plain = self._pattern(names)
         self._rot13 = self._pattern([codecs.encode(n.decode(), "rot13").encode() for n in names])
         backwards = b"|".join(re.escape(name[::-1]) for name in names)
@@ -61,22 +67,32 @@ class FlagDetector:
         return self._best([*self._scan(data, True), *self._layers(data)])
 
     def _layers(self, data: bytes) -> Iterator[Candidate]:
-        """Undo several encodings in a row, and a one-byte XOR on short values."""
+        """Undo several encodings in a row, and a one-byte XOR on short values.
+
+        The text is tried as a whole, then each encoded-looking value inside it.
+        """
         if not self._names:
             return
-        for steps, text in [("", data), *peel(data)]:
+        yield from self._undo([("", data), *peel(data)])
+        if len(data) <= MAX_INPUT:
+            whole = data.strip()
+            tokens = dict.fromkeys(t for t in _tokens(data) if t != whole)
+            inner = chain.from_iterable(peel(token) for token in tokens)
+            yield from self._undo(islice(inner, _MAX_LAYERS))
+
+    def _undo(self, layers: Iterable[tuple[str, bytes]]) -> Iterator[Candidate]:
+        for steps, text in layers:
             if steps:
                 for hit in self._plain.finditer(text):
                     yield _candidate(hit[0], steps)
             if len(text) > _XOR_LIMIT:
                 continue
-            for name in self._names:
-                for key in range(1, 256):
-                    if bytes(c ^ key for c in name + b"{") in text:
-                        plain = bytes(c ^ key for c in text)
-                        how = f"{steps} > xor 0x{key:02x}".removeprefix(" > ")
-                        for hit in self._plain.finditer(plain):
-                            yield _candidate(hit[0], how)
+            for key, start in self._xored:
+                if start in text:
+                    plain = bytes(c ^ key for c in text)
+                    how = f"{steps} > xor 0x{key:02x}".removeprefix(" > ")
+                    for hit in self._plain.finditer(plain):
+                        yield _candidate(hit[0], how)
 
     def _scan_stream(self, handle: IO[bytes]) -> Iterator[Candidate]:
         position, tail = 0, b""
@@ -110,6 +126,12 @@ class FlagDetector:
             if item.value not in best or item.confidence > best[item.value].confidence:
                 best[item.value] = item
         return sorted(best.values(), key=lambda c: (-c.confidence, c.value))
+
+
+def _tokens(data: bytes) -> Iterator[bytes]:
+    """Values that may be encoded: runs of base64 characters, and long words for base85."""
+    for pattern in _TOKENS:
+        yield from pattern.findall(data)
 
 
 def _widen(text: bytes) -> bytes:

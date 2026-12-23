@@ -1,5 +1,7 @@
 import base64
 import codecs
+import hashlib
+import time
 
 import pytest
 
@@ -28,6 +30,39 @@ def rules(text):
 def test_layers_are_undone_and_named(wrap, how):
     found = FlagDetector(["HICAS"]).scan(wrap(b"HICAS{many_layers_deep}") + b"\n")
     assert [(c.value, c.how) for c in found] == [("HICAS{many_layers_deep}", how)]
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [(b"nothing here\n", b"\n"), (b'cipher = "', b'"  # good luck\n'), (b"\x7fELF\0\1", b"\0\2")],
+)
+@pytest.mark.parametrize(
+    ("wrap", "how"),
+    [
+        (lambda d: base64.b64encode(d).hex().encode(), "hex > base64"),
+        (lambda d: base64.b32encode(base64.b64encode(d)), "base32 > base64"),
+        (lambda d: base64.b64encode(d)[::-1], "reversed > base64"),
+        (lambda d: bytes(c ^ 0x5A for c in d).hex().encode(), "hex > xor 0x5a"),
+    ],
+)
+def test_layers_inside_other_content(wrap, how, before, after):
+    found = FlagDetector(["HICAS"]).scan(before + wrap(b"HICAS{many_layers_deep}") + after)
+    assert [(c.value, c.how) for c in found] == [("HICAS{many_layers_deep}", how)]
+
+
+def test_base85_word_inside_text():
+    value = base64.b85encode(b"HICAS{many_layers_deep}".hex().encode())
+    found = FlagDetector(["HICAS"]).scan(b"decode this: " + value + b" now")
+    assert [c.how for c in found] == ["base85 > hex"]
+
+
+def test_many_encoded_values_stay_quick():
+    lines = [
+        base64.b64encode(hashlib.sha256(bytes([i % 256, i // 256])).digest()) for i in range(1400)
+    ]
+    started = time.monotonic()
+    assert FlagDetector(["HICAS", "CTF", "flag"]).scan(b"\n".join(lines)) == []
+    assert time.monotonic() - started < 5
 
 
 def test_limits():
